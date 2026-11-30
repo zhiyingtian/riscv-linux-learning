@@ -98,7 +98,7 @@
 
 比如我们现在有这样一个简单的 Java 程序。
 
-```text
+```java
     public static void main(String[] args) throws Exception {
         
         string i = args[0];
@@ -303,7 +303,7 @@
 
 既然我们要介绍进程的虚拟内存空间管理，那就离不开进程在内核中的描述符 task_struct 结构。
 
-```text
+```c
 struct task_struct {
         // 进程id
      pid_t    pid;
@@ -324,7 +324,7 @@ struct task_struct {
 
 当我们调用 fork() 函数创建进程的时候，表示进程地址空间的 mm_struct 结构会随着进程描述符 task_struct 的创建而创建。
 
-```text
+```c
 long _do_fork(unsigned long clone_flags,
        unsigned long stack_start,
        unsigned long stack_size,
@@ -347,7 +347,7 @@ long _do_fork(unsigned long clone_flags,
 
 随后会在 copy_process 函数中创建 task_struct 结构，并拷贝父进程的相关资源到新进程的 task_struct 结构里，其中就包括拷贝父进程的虚拟内存空间 mm_struct 结构。**这里可以看出子进程在新创建出来之后它的虚拟内存空间是和父进程的虚拟内存空间一模一样的，直接拷贝过来**。
 
-```text
+```c
 static __latent_entropy struct task_struct *copy_process(
      unsigned long clone_flags,
      unsigned long stack_start,
@@ -392,7 +392,7 @@ static __latent_entropy struct task_struct *copy_process(
 
 这里我们重点关注 copy_mm 函数，正是在这里完成了子进程虚拟内存空间 mm_struct 结构的的创建以及初始化。
 
-```text
+```c
 static int copy_mm(unsigned long clone_flags, struct task_struct *tsk)
 {
     // 子进程虚拟内存空间，父进程虚拟内存空间
@@ -464,7 +464,7 @@ copy_mm 函数首先会将父进程的虚拟内存空间 current->mm 赋值给�
 
 这就用到了进程的内存描述符 mm_struct 结构体中的 task_size 变量，task_size 定义了用户态地址空间与内核态地址空间之间的分界线。
 
-```text
+```c
 struct mm_struct {
     unsigned long task_size; /* size of task vm space */
 }
@@ -482,7 +482,7 @@ struct mm_struct {
 
 我们来看下内核在 `/arch/x86/include/asm/page_32_types.h` 文件中关于 TASK_SIZE 的定义。
 
-```text
+```c
 /*
  * User space process size: 3GB (default).
  */
@@ -507,7 +507,7 @@ struct mm_struct {
 
 我们来看下内核在 `/arch/x86/include/asm/page_64_types.h` 文件中关于 TASK_SIZE 的定义。
 
-```text
+```c
 #define TASK_SIZE  (test_thread_flag(TIF_ADDR32) ? \
      IA32_PAGE_OFFSET : TASK_SIZE_MAX)
 
@@ -524,7 +524,7 @@ struct mm_struct {
 
 PAGE_SIZE 定义在 `/arch/x86/include/asm/page_types.h`文件中：
 
-```text
+```c
 /* PAGE_SHIFT determines the page size */
 #define PAGE_SHIFT  12
 #define PAGE_SIZE  (_AC(1,UL) << PAGE_SHIFT)
@@ -544,7 +544,7 @@ PAGE_SIZE 定义在 `/arch/x86/include/asm/page_types.h`文件中：
 
 前边我们提到，内核中采用了一个叫做内存描述符的 mm_struct 结构体来表示进程虚拟内存空间的全部信息。在本小节中笔者就带大家到 mm_struct 结构体内部去寻找下相关的线索。
 
-```text
+```c
 struct mm_struct {
     unsigned long task_size;    /* size of task vm space */
     unsigned long start_code, end_code, start_data, end_data;
@@ -608,7 +608,7 @@ data_vm 表示数据段中映射的内存页数目，exec_vm 是代码段中存�
 
 本小节中，笔者将为大家介绍一个新的结构体 vm_area_struct，正是这个结构体描述了这些虚拟内存区域 VMA（virtual memory area）。
 
-```text
+```c
 struct vm_area_struct {
 
  unsigned long vm_start;  /* Our start address within vm_mm. */
@@ -711,7 +711,7 @@ vm_private_data 则用于存储 VMA 中的私有数据。具体的存储内容�
 
 struct vm_area_struct 结构中还有一个 vm_ops 用来指向针对虚拟内存区域 VMA 的相关操作的函数指针。
 
-```text
+```c
 struct vm_operations_struct {
  void (*open)(struct vm_area_struct * area);
  void (*close)(struct vm_area_struct * area);
@@ -763,7 +763,7 @@ struct vm_operations_struct 结构中定义的都是对虚拟内存区域 VMA �
 
 我们继续来到 struct vm_area_struct 结构中，来看一下与组织结构相关的一些属性：
 
-```text
+```c
 struct vm_area_struct {
 
  struct vm_area_struct *vm_next, *vm_prev;
@@ -796,7 +796,7 @@ vm_area_struct 结构中的 vm_next ，vm_prev 指针分别指向 VMA 节点所�
 
 双向链表中的最后一个 VMA 节点的 vm_next 指针指向 NULL，双向链表的头指针存储在内存描述符 struct mm_struct 结构中的 mmap 中，正是这个 mmap 串联起了整个虚拟内存空间中的虚拟内存区域。
 
-```text
+```c
 struct mm_struct {
     struct vm_area_struct *mmap;  /* list of VMAs */
 }
@@ -820,7 +820,7 @@ struct mm_struct {
 
 而红黑树中的根节点存储在内存描述符 struct mm_struct 中的 mm_rb 中：
 
-```text
+```c
 struct mm_struct {
      struct rb_root mm_rb;
 }
@@ -854,7 +854,7 @@ struct mm_struct {
 
 内核中完成这个映射过程的函数是 load_elf_binary ，这个函数的作用很大，加载内核的是它，启动第一个用户态进程 init 的是它，fork 完了以后，调用 exec 运行一个二进制程序的也是它。当 exec 运行一个二进制程序的时候，除了解析 ELF 的格式之外，另外一个重要的事情就是建立上述提到的内存映射。
 
-```text
+```c
 static int load_elf_binary(struct linux_binprm *bprm)
 {
       ...... 省略 ........
@@ -927,7 +927,7 @@ static int load_elf_binary(struct linux_binprm *bprm)
 
 在前边《5.1 内核如何划分用户态和内核态虚拟内存空间》小节中我们提到，内核在 `/arch/x86/include/asm/page_32_types.h` 文件中通过 TASK_SIZE 将进程虚拟内存空间和内核虚拟内存空间分割开来。
 
-```text
+```c
 /*
  * User space process size: 3GB (default).
  */
@@ -1028,7 +1028,7 @@ ZONE_NORMAL 由于也是属于直接映射区的一部分，对应的物理内�
 
 VMALLOC_START 定义在内核源码 `/arch/x86/include/asm/pgtable_32_areas.h` 文件中：
 
-```text
+```c
 #define VMALLOC_OFFSET (8 * 1024 * 1024)
 
 #define VMALLOC_START ((unsigned long)high_memory + VMALLOC_OFFSET)
@@ -1038,7 +1038,7 @@ VMALLOC_START 定义在内核源码 `/arch/x86/include/asm/pgtable_32_areas.h` �
 
 接下来 VMALLOC_START 到 VMALLOC_END 之间的这块区域成为动态映射区。采用动态映射的方式映射物理内存中的高端内存。
 
-```text
+```c
 #ifdef CONFIG_HIGHMEM
 # define VMALLOC_END (PKMAP_BASE - 2 * PAGE_SIZE)
 #else
@@ -1066,7 +1066,7 @@ VMALLOC_START 定义在内核源码 `/arch/x86/include/asm/pgtable_32_areas.h` �
 
 > LAST_PKMAP 表示永久映射区可以映射的页数限制。
 
-```text
+```c
 #define PKMAP_BASE  \
  ((LDT_BASE_ADDR - PAGE_SIZE) & PMD_MASK)
 
@@ -1083,7 +1083,7 @@ VMALLOC_START 定义在内核源码 `/arch/x86/include/asm/pgtable_32_areas.h` �
 
 FIXADDR_START 和 FIXADDR_TOP 定义在内核源码 `/arch/x86/include/asm/fixmap.h` 文件中：
 
-```text
+```c
 #define FIXADDR_START  (FIXADDR_TOP - FIXADDR_SIZE)
 
 extern unsigned long __FIXADDR_TOP; // 0xFFFF F000
@@ -1116,7 +1116,7 @@ extern unsigned long __FIXADDR_TOP; // 0xFFFF F000
 
 由于是临时映射，所以在拷贝完成之后，调用 kunmap_atomic 将这段映射再解除掉。
 
-```text
+```c
 size_t iov_iter_copy_from_user_atomic(struct page *page,
     struct iov_iter *i, unsigned long offset, size_t bytes)
 {
@@ -1154,7 +1154,7 @@ size_t iov_iter_copy_from_user_atomic(struct page *page,
 
 在前边《5.1 内核如何划分用户态和内核态虚拟内存空间》小节中我们提到，内核在 `/arch/x86/include/asm/page_64_types.h` 文件中通过 TASK_SIZE 将进程虚拟内存空间和内核虚拟内存空间分割开来。
 
-```text
+```c
 #define TASK_SIZE  (test_thread_flag(TIF_ADDR32) ? \
      IA32_PAGE_OFFSET : TASK_SIZE_MAX)
 
@@ -1187,7 +1187,7 @@ size_t iov_iter_copy_from_user_atomic(struct page *page,
 
 PAGE_OFFSET 变量定义在 `/arch/x86/include/asm/page_64_types.h` 文件中：
 
-```text
+```c
 #define __PAGE_OFFSET_BASE      _AC(0xffff880000000000, UL)
 #define __PAGE_OFFSET           __PAGE_OFFSET_BASE
 ```
@@ -1196,7 +1196,7 @@ PAGE_OFFSET 变量定义在 `/arch/x86/include/asm/page_64_types.h` 文件中：
 
 VMALLOC_START 和 VMALLOC_END 变量定义在 `/arch/x86/include/asm/pgtable_64_types.h` 文件中：
 
-```text
+```c
 #define __VMALLOC_BASE_L4 0xffffc90000000000UL
 
 #define VMEMMAP_START  __VMEMMAP_BASE_L4
@@ -1208,7 +1208,7 @@ VMALLOC_START 和 VMALLOC_END 变量定义在 `/arch/x86/include/asm/pgtable_64_
 
 VMEMMAP_START 变量定义在 `/arch/x86/include/asm/pgtable_64_types.h` 文件中：
 
-```text
+```c
 #define __VMEMMAP_BASE_L4 0xffffea0000000000UL
 
 # define VMEMMAP_START  __VMEMMAP_BASE_L4
@@ -1218,7 +1218,7 @@ VMEMMAP_START 变量定义在 `/arch/x86/include/asm/pgtable_64_types.h` 文件�
 
 __START_KERNEL_map 变量定义在 `/arch/x86/include/asm/page_64_types.h` 文件中：
 
-```text
+```c
 #define __START_KERNEL_map  _AC(0xffffffff80000000, UL)
 ```
 
