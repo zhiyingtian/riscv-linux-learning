@@ -202,6 +202,8 @@ debug：
 make debug-m4
 ```
 
+VS Code：按 `F5`，选择 **`tiny-mm: debug M4 vma`**，启动前会自动执行 `make debug-m4`，调试 `build-debug/test_vma`。
+
 ## 实现建议
 
 先做纯链表（不碰 PTE），再做缺页：

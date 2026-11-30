@@ -155,6 +155,37 @@
                 "panel": "shared",
                 "clear": true
             }
+        },
+        {
+            "label": "tiny-mm: test M4",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/linux_learning/kernel_learning_map/memory/tiny_mm",
+                "test-m4"
+            ],
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "tiny-mm: build M4 (debug)",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/linux_learning/kernel_learning_map/memory/tiny_mm",
+                "debug-m4"
+            ],
+            "group": "build",
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            }
         }
     ]
 }

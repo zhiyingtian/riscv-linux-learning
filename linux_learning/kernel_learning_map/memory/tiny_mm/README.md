@@ -159,11 +159,12 @@ all tests passed
 - `tiny-mm: debug M2c pmm`（原 M1 调试配置）
 - `tiny-mm: debug M2d watermark`
 - `tiny-mm: debug M3 pgtable`
+- `tiny-mm: debug M4 vma`
 
 使用方式：
 
 1. 安装 VS Code 的 **C/C++** 扩展；
-2. 打开 `src/buddy.c`，在 `buddy_alloc()` / `buddy_free()` 里打断点；
+2. 打开对应阶段源码打断点，例如 `src/buddy.c` 的 `buddy_alloc()`、`src/vma.c` 的 `find_vma()`；
 3. 按 `F5`，选择对应的 `tiny-mm: debug ...` 配置；
 4. 启动前会自动执行对应的 debug 构建任务。
 
@@ -187,6 +188,8 @@ make debug-m2c
 make debug-m2d
 # 或
 make debug-m3
+# 或
+make debug-m4
 ```
 
 普通的 `make test` / `make test-m2` 仍然使用 `build/` 和 sanitizer，两者互不覆盖。

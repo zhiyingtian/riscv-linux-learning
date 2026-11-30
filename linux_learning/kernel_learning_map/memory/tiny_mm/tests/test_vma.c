@@ -79,8 +79,11 @@ static int test_mmap_fault(void)
 	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_READ) == page);
 	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_WRITE) == page);
 
-	/* 缺页后物理页被占用了 1 页（页表页另算）。 */
-	CHECK(pmm_free_count() == before - 1);
+	/*
+	 * mm_create 占 1 页 PGD；首次缺页再占 1 页 PTE + 1 页数据页。
+	 * pmm_free_count() 统计所有 pmm 页，所以总共减少 3 页。
+	 */
+	CHECK(pmm_free_count() == before - 3);
 
 	mm_destroy(mm);
 	g_mm = NULL;
@@ -150,12 +153,14 @@ static int test_munmap(void)
 	CHECK(mm_mmap(mm, 0x400000UL, 2 * PAGE_SIZE, VM_READ | VM_WRITE) == 0);
 	page = mm_access(mm, 0x400000UL, MM_ACCESS_READ);
 	CHECK(page != NULL);
-	CHECK(pmm_free_count() == before - 1);
+	/* mm_create: 1 PGD；首次缺页: 1 PTE + 1 数据页。 */
+	CHECK(pmm_free_count() == before - 3);
 
 	CHECK(mm_munmap(mm, 0x400000UL, 2 * PAGE_SIZE) == 0);
 	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_READ) == NULL);
 	CHECK(find_vma(mm, 0x400000UL) == NULL);
-	CHECK(pmm_free_count() == before);
+	/* munmap 归还数据页；PGD 和 PTE 页仍保留到 mm_destroy。 */
+	CHECK(pmm_free_count() == before - 2);
 
 	mm_destroy(mm);
 	g_mm = NULL;
@@ -266,7 +271,8 @@ static int test_destroy_releases_all(void)
 	CHECK(mm_access(mm, 0x401000UL, MM_ACCESS_READ) != NULL);
 	CHECK(mm_access(mm, 0x402000UL, MM_ACCESS_READ) != NULL);
 	CHECK(mm_access(mm, 0x403000UL, MM_ACCESS_READ) != NULL);
-	CHECK(pmm_free_count() == before - 4);
+	/* 1 PGD + 1 PTE + 4 个数据页 = 6 页。 */
+	CHECK(pmm_free_count() == before - 6);
 
 	mm_destroy(mm);
 	g_mm = NULL;
