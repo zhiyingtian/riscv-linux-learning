@@ -39,6 +39,29 @@ page → 哪些 (vma, vaddr) 映射了它？
 - 写缺页触发 COW，复制内容并更新计数；
 - 最后一个映射消失时页才回 pmm。
 
+## 理论背景
+
+bin 的技术小屋这几篇正好覆盖 M5 的主线，建议按顺序看：
+
+- [mm2：一步一图带你深入理解 Linux 物理内存管理](<../../articles/bin的技术小屋/mm2_一步一图带你深入理解 Linux 物理内存管理.md>)
+  - 重点看 **6.1 匿名页的反向映射**：`page->mapping/index`、`anon_vma`、
+    `_refcount` / `_mapcount`、fork 后父子共享页。
+- [mm13：一文聊透 Linux 缺页异常的处理 —— 图解 Page Faults](<../../articles/bin的技术小屋/mm13_一文聊透 Linux 缺页异常的处理 —— 图解 Page Faults.md>)
+  - 重点看 **9. do_wp_page 进行写时复制**：写保护缺页、`do_wp_page`、
+    `wp_page_copy`、新页建立 rmap、旧页 `page_remove_rmap`。
+- [mm12：从内核世界透视 mmap 内存映射的本质（源码实现篇）](<../../articles/bin的技术小屋/mm12_从内核世界透视 mmap 内存映射的本质（源码实现篇）.md>)
+  - 补充 VMA 建立、`anon_vma` 关联和 mmap 生命周期。
+
+阅读时把文章里的 Linux 结构和 tiny-mm 对照：
+
+| 文章 | tiny-mm |
+|---|---|
+| `struct anon_vma` / `anon_vma_chain` | `struct anon_vma` / `vm_anon_next` |
+| `page->_refcount` / `_mapcount` | `page->refcount` / `mapcount` |
+| `page_add_anon_rmap` / `page_remove_rmap` | 同名 API |
+| `do_wp_page` / `wp_page_copy` | `do_wp_page`（简化版） |
+| `dup_mm` / `copy_page_range` | `dup_mm`（简化版） |
+
 ## 与 M4 的关系
 
 M4 的 `mm_access()` 在缺页时分配匿名页并写 PTE；M5 在这之上加：

@@ -486,7 +486,12 @@ fork → 共享 VMA/PTE，page refcount/mapcount++
 make test-m5
 ```
 
-M5 暂不加入 `test-all`。设计、TODO 和 Linux 对照：
+M5 暂不加入 `test-all`。理论背景（bin 的技术小屋）：
+
+- [mm2：匿名页反向映射](<../articles/bin的技术小屋/mm2_一步一图带你深入理解 Linux 物理内存管理.md>)（6.1 节）
+- [mm13：do_wp_page 写时复制](<../articles/bin的技术小屋/mm13_一文聊透 Linux 缺页异常的处理 —— 图解 Page Faults.md>)（第 9 节）
+
+设计、TODO 和 Linux 对照：
 
 - [docs/m5-rmap-cow.md](docs/m5-rmap-cow.md)
 - [reports/M5.md](reports/M5.md)
