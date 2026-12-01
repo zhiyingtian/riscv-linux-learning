@@ -1,5 +1,6 @@
 #include "pgtable.h"
 #include "tmm.h"
+#include "vma.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -98,6 +99,13 @@ void mm_destroy(struct mm_struct *mm)
 			if (mm->page_table_pages > 0)
 				mm->page_table_pages--;
 		}
+	}
+
+	// 回收VMA
+	while(mm->vma_list) {
+		struct vm_area_struct *vma = mm->vma_list;
+		mm->vma_list = vma->vm_next;
+		free(vma);
 	}
 
 	pgtable_free_page(mm->pgd_page);

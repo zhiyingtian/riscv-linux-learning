@@ -4,6 +4,7 @@
 
 #include <errno.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 
 /*
@@ -32,7 +33,7 @@ struct vm_area_struct *find_vma(struct mm_struct *mm, unsigned long addr)
 		return NULL;
 
 	while (vma) {
-		if (vma->vm_end > addr)
+		if (vma->vm_start <= addr && addr < vma->vm_end)
 			return vma;
 		// 遍历下一个VMA节点
 		vma = vma->vm_next;
@@ -68,7 +69,16 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 	}
 
 	while (vma_list) {
-		if (vma_list->vm_end < addr)
+		// VMA的起始地址大于addr+len，直接插入到当前VMA之前
+		if (vma_list->vm_start > addr + len)
+		{
+			vma->vm_next = vma_list;
+			if (mm->vma_list == vma_list)
+				mm->vma_list = vma;
+			return 0;
+		}
+		// VMA的结束地址小于addr，直接插入到当前VMA之后
+		if (vma_list->vm_end <= addr)
 		{
 			// 检查左相邻的链表是否可以合并
 			if (vma_list->vm_flags == vma->vm_flags && vma_list->vm_end == vma->vm_start)
@@ -76,15 +86,22 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 			else
 			{
 				// 检查右相邻的链表是否可以合并
-				if (vma_list->vm_next->vm_flags == vma->vm_flags && vma_list->vm_next->vm_start == vma->vm_end)
+				struct vm_area_struct *next_vma = vma_list->vm_next;
+				if (next_vma)
 				{
-					vma->vm_end = vma_list->vm_next->vm_end;
-					vma->vm_next = vma_list->vm_next->vm_next;
-
+					if (next_vma->vm_flags == vma->vm_flags && next_vma->vm_start == vma->vm_end)
+					{
+						next_vma->vm_start = vma->vm_start;
+						free(vma);
+					}
+					else
+					{
+						vma->vm_next = next_vma;
+						vma_list->vm_next = vma;
+					}
 				}
 				else
-					vma->vm_next = vma_list->vm_next;
-				vma_list->vm_next = vma;
+					vma_list->vm_next = vma;
 			}
 			break;
 		}
@@ -92,31 +109,113 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 		vma_list = vma_list->vm_next;
 	}
 
-	mm->vma_list = vma_list;
-
 	return 0;
 }
 
 int mm_munmap(struct mm_struct *mm, unsigned long addr, unsigned long len)
 {
-	(void)mm;
-	(void)addr;
-	(void)len;
+	if ((addr & (PAGE_SIZE - 1)) != 0 || addr + len > VADDR_LIMIT)
+		return -ENOSYS;
+	// 待unmap的地址空间长度也应该为page对齐
+	if ((len & (PAGE_SIZE - 1)) != 0)
+		return -ENOSYS;
 
-	/* 留空：M4 的实现练习。 */
-	return -ENOSYS;
+	struct vm_area_struct *vma = find_vma(mm, addr);
+
+	// 如果VMA不存在，直接返回ENOENT错误
+	if (!vma)
+		return -ENOENT;
+
+	if (vma->vm_start == addr && vma->vm_end == addr + len)
+	{
+		// 完全匹配的VMA，直接删除
+		if (mm->vma_list == vma)
+			mm->vma_list = vma->vm_next;
+		else {
+			struct vm_area_struct *prev = mm->vma_list;
+			while (prev && prev->vm_next != vma)
+				prev = prev->vm_next;
+			if (prev)
+				prev->vm_next = vma->vm_next;
+		}
+		free(vma);
+	}
+	else
+	{
+		// 检查是收缩还是拆分
+
+		// 如果VMA的起始地址等于addr且结束地址大于addr+len，或者VMA的起始地址小于addr且结束地址等于addr+len，则需要收缩VMA
+		// 反之，[addr, addr+len)在VMA的中间，需要拆分VMA，前段VMA收缩的end为addr，后段VMA新申请一块区域且start为addr+len, end为原vma->vm_end
+		if ((vma->vm_start == addr && addr + len < vma->vm_end))
+			vma->vm_start = addr + len;
+		else if (vma->vm_start < addr && addr + len == vma->vm_end)
+			vma->vm_end = addr;
+		else
+		{
+			struct vm_area_struct *new_vma = (struct vm_area_struct *)calloc(1, sizeof(struct vm_area_struct));
+			new_vma->vm_start = addr + len;
+			new_vma->vm_end = vma->vm_end;
+			new_vma->vm_flags = vma->vm_flags;
+			new_vma->vm_mm = mm;
+			new_vma->vm_next = vma->vm_next;
+			vma->vm_end = addr;
+			vma->vm_next = new_vma;
+		}
+	}
+
+	// free page
+	struct page *page;
+	for (unsigned long i = 0; i < len / PAGE_SIZE; i++) {
+		page = mm_translate(mm, addr + i * PAGE_SIZE, 0);
+		if (page)
+			pmm_free_pages(page, 0);
+	}
+
+	return 0;
 }
 
 int mm_mprotect(struct mm_struct *mm, unsigned long addr, unsigned long len,
 		unsigned int prot)
 {
-	(void)mm;
-	(void)addr;
-	(void)len;
-	(void)prot;
+	if ((addr & (PAGE_SIZE - 1)) != 0 || addr + len > VADDR_LIMIT)
+		return -ENOSYS;
+	// 地址空间长度也应该为page对齐
+	if ((len & (PAGE_SIZE - 1)) != 0)
+		return -ENOSYS;
 
-	/* 留空：M4 的实现练习。 */
-	return -ENOSYS;
+	struct vm_area_struct *vma = find_vma(mm, addr);
+	if (!vma)
+		return -ENOENT;
+
+	vma->vm_flags = prot;
+
+	// 检查是否和相邻的vma flag一致，一致的需要合并
+	struct vm_area_struct *vma_list = mm->vma_list;
+	while (vma_list) {
+		if (vma_list != vma && vma_list->vm_end == vma->vm_start && 
+			vma_list->vm_flags == vma->vm_flags) {
+			vma_list->vm_end = vma->vm_end;
+			// 删除vma
+			struct vm_area_struct *prev = mm->vma_list;
+			if (prev == vma) {
+				mm->vma_list = vma->vm_next;
+			} else {
+				while (prev && prev->vm_next != vma)
+					prev = prev->vm_next;
+				if (prev)
+					prev->vm_next = vma->vm_next;
+			}
+			free(vma);
+			vma = vma_list;
+		}
+		vma_list = vma_list->vm_next;
+	}
+
+	// 调整VMA所映射地址的PTE权限flag
+	for (unsigned long vaddr = addr; vaddr < addr + len; vaddr += PAGE_SIZE)
+		mm_protect(mm, vaddr, prot);
+
+	return 0;
 }
 
 struct page *mm_access(struct mm_struct *mm, unsigned long addr,
