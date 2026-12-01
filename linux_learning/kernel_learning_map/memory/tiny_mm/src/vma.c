@@ -62,6 +62,7 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 	vma->vm_mm = mm;
 
 	struct vm_area_struct *vma_list = mm->vma_list;
+	struct vm_area_struct *prev = NULL;
 	if (!vma_list)
 	{
 		mm->vma_list = vma;
@@ -70,11 +71,23 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 
 	while (vma_list) {
 		// VMA的起始地址大于addr+len，直接插入到当前VMA之前
-		if (vma_list->vm_start > addr + len)
+		if (vma_list->vm_start >= addr + len)
 		{
-			vma->vm_next = vma_list;
-			if (mm->vma_list == vma_list)
-				mm->vma_list = vma;
+			if (vma_list->vm_start == addr + len &&
+			    vma_list->vm_flags == vma->vm_flags)
+			{
+				// 与右相邻的VMA合并
+				vma_list->vm_start = vma->vm_start;
+				free(vma);
+			}
+			else
+			{
+				vma->vm_next = vma_list;
+				if (prev)
+					prev->vm_next = vma;
+				else
+					mm->vma_list = vma;
+			}
 			return 0;
 		}
 		// VMA的结束地址小于addr，直接插入到当前VMA之后
@@ -82,7 +95,10 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 		{
 			// 检查左相邻的链表是否可以合并
 			if (vma_list->vm_flags == vma->vm_flags && vma_list->vm_end == vma->vm_start)
+			{
 				vma_list->vm_end = vma->vm_end;
+				free(vma);
+			}
 			else
 			{
 				// 检查右相邻的链表是否可以合并
@@ -103,13 +119,16 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 				else
 					vma_list->vm_next = vma;
 			}
-			break;
+			return 0;
 		}
 		// 遍历下一个VMA节点
+		prev = vma_list;
 		vma_list = vma_list->vm_next;
 	}
 
-	return 0;
+	// 没有找到插入位置（通常是区间重叠），避免泄露新分配的 VMA
+	free(vma);
+	return -EEXIST;
 }
 
 int mm_munmap(struct mm_struct *mm, unsigned long addr, unsigned long len)
