@@ -257,7 +257,7 @@ tiny_mm/
 
 ### M4：VMA + 缺页（4–5 天）
 
-> 当前进度：M4 脚手架已搭好（`make test-m4` 待实现），入口：[m4-vma.md](m4-vma.md)。
+> 当前进度：M4 核心实现完成（`make test-m4` 10/10），但 `mm_munmap` 未清 PTE、`mm_destroy` 导致 M3 4 个回归失败，收尾中；入口：[m4-vma.md](m4-vma.md)。
 
 **知识点**
 

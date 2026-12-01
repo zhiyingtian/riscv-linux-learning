@@ -2,11 +2,13 @@
 
 > 项目总入口：[../README.md](../README.md)
 > 上一阶段：[m3-pgtable.md](m3-pgtable.md)
-> 状态：**🚧 M4 脚手架已搭好。**
+> 状态：**🚧 核心实现完成，验收 10/10；仍有 4 个遗留未收尾。**
 >
-> 当前 `make test-m4`：`flags & empty find_vma` 通过，其余 8 个缺页/VMA 测试待实现。
+> 当前 `make test-m4`：10/10 通过；`make test-all` 中 M3 有 4 个测试失败
+> （M4 尚未加入 `test-all`）。
 >
-> 本文档只搭骨架，不直接给完整实现。先把 VMA 生命周期和缺页语义想清楚。
+> 遗留：`mm_munmap` 未清 PTE、`mm_destroy` 破坏 M3 的数据页归属、
+> `find_vma` 未按文档声明的 Linux 语义实现、`mm_mprotect` 部分范围未做。
 
 ## 目标
 
@@ -113,76 +115,69 @@ struct page *mm_access(struct mm_struct *mm, unsigned long addr,
 6. 返回 page
 ```
 
-## 已完成 / TODO
+## 实现状态
 
 ### 已完成
 
 - `include/vma.h`：`struct vm_area_struct`、VM flags、API 声明；
 - `struct mm_struct.vma_list`；
-- 验收测试骨架 `tests/test_vma.c`。
+- `find_vma()`：有序链表查找（当前按包含关系）；
+- `mm_mmap()`：VMA 建立 + 左右合并 + 重叠拒绝；
+- `mm_access()`：find_vma → 权限检查 → 软/硬缺页；
+- `mm_munmap()`：VMA 收缩/拆分，并归还数据页；
+- `mm_mprotect()`：整 VMA 权限调整 + 同步 PTE；
+- `mm_destroy()`：回收 VMA 链表与匿名页；
+- `tests/test_vma.c`：10 个验收测试，当前 10/10 通过。
 
-### TODO
+### 待收尾
 
-1. `find_vma(mm, addr)`
-   - 在 `vma_list`（按 `vm_start` 升序）上找第一个 `vm_end > addr`；
-   - 空链表 / addr 超出所有 VMA → NULL。
+1. **`mm_munmap()` 未清 PTE**
+   现在只 `pmm_free_pages(page, 0)`，没有 `mm_unmap(vaddr)`；PTE 仍指向已释放页，
+   留到 `mm_destroy()` 才被再次处理。修法：先清 PTE，再归还数据页。
 
-2. `mm_mmap(mm, addr, len, prot)`
-   - 校验 mm/对齐/溢出（`addr + len` 不能回绕，不能超过 `VADDR_LIMIT`）；
-   - `calloc` 一个 `struct vm_area_struct`，插入到 `vma_list` 有序位置；
-   - 相邻且 `vm_flags` 相同 → 合并成一个；
-   - 与现有 VMA 重叠 → `-EEXIST`（不建，也不合并）。
+2. **`mm_destroy()` 无条件回收 PTE 数据页**
+   M4 的匿名页归 mm 所有，但 M3 的 `mm_map()` 数据页归调用者所有。
+   当前 `mm_destroy()` 不区分两者，导致 `make test-all` 中 M3 4 个测试失败。
+   可选方案：`mm_struct` 加 `owns_anon_pages` 标志，或 M4 单独维护匿名页链表。
 
-3. `mm_access(mm, addr, access)`
-   - 上面的缺页流程；
-   - 分配匿名页后写 PTE（复用 `mm_map`），匿名页归 mm 所有。
+3. **`find_vma()` 语义与文档不一致**
+   文档/API 声明 Linux 语义（第一个 `vm_end > addr`），当前实现按“包含 addr”查找。
+   需要统一语义，并让 `mm_access()` 对“空洞”地址做 `addr < vm_start` 检查。
 
-4. `mm_munmap(mm, addr, len)`
-   - 找出与 `[addr, addr+len)` 相交的 VMA，拆分/收缩/删除；
-   - 对区间内每个已映射的 PTE：`mm_unmap` + `pmm_free_pages(page, 0)`（put_page）；
-   - 不释放没缺页的空 VMA 区间（本来就没有页）。
+4. **`mm_mprotect()` 部分范围**
+   当前只支持整 VMA；部分范围/跨 VMA 的拆分还没做。
 
-5. `mm_mprotect(mm, addr, len, prot)`
-   - 调整相交 VMA 的 `vm_flags`（必要时拆分 VMA）；
-   - 对已映射的 PTE 调 `mm_protect` 同步权限。
-
-6. `mm_destroy` 扩展
-   - 除了 PGD/PTE 页，还要释放缺页分配的匿名页；
-   - 区分方法：`page->pgtable != NULL` 是页表页，`== NULL` 是数据页。
-
-## 10 个脚手架测试
+## 10 个验收测试
 
 | 测试 | 目标 | 当前 |
 |---|---|---|
 | `flags & empty find_vma` | VM flags 与 MM_PROT 同值，空链表 find_vma 返回 NULL | ✅ PASS |
-| `mmap fault` | mmap 后首次访问缺页，重复访问同一页 | ❌ TODO |
-| `unmapped access` | VMA 范围外/空洞返回 NULL | ❌ TODO |
-| `readonly vma` | 只读 VMA 写访问返回 NULL | ❌ TODO |
-| `munmap` | munmap 后 VMA 消失、页归还 | ❌ TODO |
-| `find_vma adjacent` | 相邻 VMA 的 find_vma 语义 | ❌ TODO |
-| `vma merge` | 相邻兼容 VMA 合并 | ❌ TODO |
-| `mprotect` | mprotect 后权限生效 | ❌ TODO |
-| `destroy releases all` | mm_destroy 回收匿名页 + 页表页 | ❌ TODO |
-| `random stress` | 随机 mmap/munmap/access 无泄漏 | ❌ TODO（当前因 stub 空转而过） |
+| `mmap fault` | mmap 后首次访问缺页，重复访问同一页 | ✅ PASS |
+| `unmapped access` | VMA 范围外/空洞返回 NULL | ✅ PASS |
+| `readonly vma` | 只读 VMA 写访问返回 NULL | ✅ PASS |
+| `munmap` | munmap 后 VMA 消失、页归还（PTE 清空待补） | ✅ PASS |
+| `find_vma adjacent` | 相邻 VMA 的 find_vma 查找 | ✅ PASS |
+| `vma merge` | 相邻兼容 VMA 合并 | ✅ PASS |
+| `mprotect` | mprotect 后权限生效 | ✅ PASS |
+| `destroy releases all` | mm_destroy 回收匿名页 + 页表页 | ✅ PASS |
+| `random stress` | 1 万次随机 mmap/munmap/access 无泄漏 | ✅ PASS |
 
 当前预期：
 
 ```text
 [PASS] flags & empty find_vma
-[FAIL] mmap fault
-[FAIL] unmapped access
-[FAIL] readonly vma
-[FAIL] munmap
-[FAIL] find_vma adjacent
-[FAIL] vma merge
-[FAIL] mprotect
-[FAIL] destroy releases all
+[PASS] mmap fault
+[PASS] unmapped access
+[PASS] readonly vma
+[PASS] munmap
+[PASS] find_vma adjacent
+[PASS] vma merge
+[PASS] mprotect
+[PASS] destroy releases all
 [PASS] random stress
-
-8 test(s) failed
+---------------------------------
+all tests passed
 ```
-
-实现 TODO 后应变成 10/10。
 
 ## 运行
 
@@ -190,10 +185,11 @@ struct page *mm_access(struct mm_struct *mm, unsigned long addr,
 make test-m4
 ```
 
-M4 脚手架暂不加入 `test-all`，避免打断 M2/M3 回归：
+M4 暂不加入 `test-all`：当前 `mm_destroy()` 会无条件回收 PTE 数据页，
+导致 M3 的 4 个测试失败；等页归属判断修好后再加入。
 
 ```bash
-make test-all   # M2c + M2d + M3 + M2a + M2b
+make test-all   # M2c + M2d + M3 + M2a + M2b（M3 当前 4 个失败）
 ```
 
 debug：
@@ -204,7 +200,7 @@ make debug-m4
 
 VS Code：按 `F5`，选择 **`tiny-mm: debug M4 vma`**，启动前会自动执行 `make debug-m4`，调试 `build-debug/test_vma`。
 
-## 实现建议
+## 实现顺序回顾
 
 先做纯链表（不碰 PTE），再做缺页：
 
@@ -249,7 +245,7 @@ Linux 还有：
 
 ## 主动注入 bug
 
-实现后逐个验证：
+实现时逐个验证：
 
 1. **`find_vma` 只查 `vm_end` 不查 `vm_start`** → 空洞误命中；
 2. **`mm_mmap` 不检查重叠** → VMA 链表损坏；
@@ -264,8 +260,10 @@ Linux 还有：
 
 ## 下一步
 
-M4 完成后：
+M4 收尾顺序：
 
-1. 把 `test-m4` 加入 `test-all`；
-2. 更新 [../reports/M4.md](../reports/M4.md)；
-3. 进入 M5：rmap + COW + fork。
+1. `mm_munmap()` 先 `mm_unmap(vaddr)` 再 `pmm_free_pages(page, 0)`；
+2. 修 `mm_destroy()` 的页归属判断（`owns_anon_pages` 或匿名页链表），恢复 M3 回归；
+3. 统一 `find_vma()` 语义（Linux 第一个 `vm_end > addr`），并在 `mm_access()` 里检查空洞；
+4. 把 `test-m4` 加入 `test-all`；
+5. 更新 [../reports/M4.md](../reports/M4.md)，再进入 M5：rmap + COW + fork。

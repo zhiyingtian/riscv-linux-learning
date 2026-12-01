@@ -25,8 +25,8 @@ mm_struct → VMA → 页表/PTE → PFN → struct page
 | M1 物理页模型 | ✅ 已完成（56a96a7） | [docs/m1-physical-pages.md](docs/m1-physical-pages.md) |
 | M2 buddy/pcp | ✅ M2a 完成（11/11）；✅ M2b 完成（9/9）；✅ M2c 完成（20/20） | [docs/m2-buddy.md](docs/m2-buddy.md) · [docs/m2b-pcp.md](docs/m2b-pcp.md) · [docs/m2c-pmm-integration.md](docs/m2c-pmm-integration.md) |
 | M2d 水位/回收标记 | ✅ 已完成（7/7） | [docs/m2d-watermark.md](docs/m2d-watermark.md) |
-| M3 页表/TLB | ✅ 已完成（10/10） | [docs/m3-pgtable.md](docs/m3-pgtable.md) |
-| M4 VMA/缺页 | 🚧 脚手架 | [docs/m4-vma.md](docs/m4-vma.md) |
+| M3 页表/TLB | ⚠️ 10/10 通过，M4 改动导致 4 个回归失败 | [docs/m3-pgtable.md](docs/m3-pgtable.md) |
+| M4 VMA/缺页 | 🚧 验收 10/10，收尾中 | [docs/m4-vma.md](docs/m4-vma.md) |
 
 > M1 已完成（历史）：原 `make test` 的 11 个 bitmap 测试已由 M2c 验收替代。
 >
@@ -40,9 +40,9 @@ mm_struct → VMA → 页表/PTE → PFN → struct page
 >
 > M2 复盘文档：[docs/m2-review.md](docs/m2-review.md)。
 >
-> M3 两级页表已完成：`pgtable_walk`、map/unmap/protect/translate、read/write/exec 权限和 TLB flush 计数都实现了；`make test-m3` 10 个测试全部通过。
+> M3 两级页表已完成：`pgtable_walk`、map/unmap/protect/translate、read/write/exec 权限和 TLB flush 计数都实现了；M3 自身 10/10，但 M4 的 `mm_destroy` 改动当前导致 4 个回归失败，待 M4 收尾修复。
 >
-> M4 VMA/缺页脚手架已搭好：`struct vm_area_struct`、`find_vma`、`mm_mmap`/`mm_munmap`/`mm_mprotect`/`mm_access` 待实现；`make test-m4` 当前 8 个待实现。
+> M4 VMA/缺页核心实现完成：`make test-m4` 10/10 通过；但 `mm_munmap` 未清 PTE、`mm_destroy` 无条件回收数据页，导致 M3 当前有 4 个回归失败，待收尾。
 
 ---
 
@@ -72,7 +72,7 @@ tiny_mm/
 ├── src/
 │   ├── pmm.c                       # M2c + M2d：buddy/pcp 与水位/回收标记
 │   ├── pgtable.c                   # M3：两级页表（已完成）
-│   ├── vma.c                       # M4：VMA + 缺页（脚手架）
+│   ├── vma.c                       # M4：VMA + 缺页（实现完成，收尾中）
 │   ├── buddy.c                     # M2a buddy（已完成）
 │   └── pcp.c                       # M2b pcp（已完成）
 ├── tests/
@@ -92,7 +92,7 @@ tiny_mm/
 │   ├── M2c.md                      # M2c 阶段报告
 │   ├── M2d.md                      # M2d 阶段报告
 │   ├── M3.md                       # M3 阶段报告
-│   └── M4.md                       # M4 阶段报告脚手架
+│   └── M4.md                       # M4 阶段报告
 ├── Makefile
 └── .gitignore
 ```
@@ -110,8 +110,8 @@ make test-m2d    # M2d 水位/回收标记，7/7 通过
 make test-m2     # M2a，11/11 通过
 make test-m2b    # M2b，9/9 通过
 make test-m3     # M3 两级页表，10/10 通过
-make test-m4     # M4 VMA/缺页脚手架，待实现
-make test-all    # M2c + M2d + M3 + M2a + M2b
+make test-m4     # M4 VMA/缺页，10/10 通过
+make test-all    # M2c + M2d + M3 + M2a + M2b（M3 当前 4 个失败）
 ```
 
 默认带 ASan/UBSan。没有 sanitizer 的环境：
@@ -402,7 +402,7 @@ all tests passed
 
 ---
 
-## M4：VMA + 缺页（脚手架）
+## M4：VMA + 缺页（验收 10/10，收尾中）
 
 M4 在 M3 的页表上增加 VMA 层，回答“一段 vaddr 是否映射、以什么权限映射”：
 
@@ -411,15 +411,19 @@ mm_mmap(vaddr, len, prot)   → 建 VMA（惰性，不写 PTE）
 mm_access(vaddr, access)    → find_vma → 权限检查 → 缺页分配匿名页
 ```
 
-已搭好：
+已实现：
 
 - `include/vma.h`：`struct vm_area_struct`、VM flags、API 声明；
 - `struct mm_struct.vma_list`：有序 VMA 链表头；
-- `tests/test_vma.c`：10 个验收测试。
+- `find_vma` / `mm_mmap` / `mm_munmap` / `mm_mprotect` / `mm_access`；
+- `tests/test_vma.c`：10 个验收测试，当前 10/10 通过。
 
-待实现：
+已知遗留（收尾项）：
 
-- `find_vma` / `mm_mmap` / `mm_munmap` / `mm_mprotect` / `mm_access`。
+- `mm_munmap` 只归还数据页，没有清 PTE；
+- `mm_destroy` 无条件回收 PTE 数据页，导致 M3 4 个测试回归失败；
+- `find_vma` 当前是“包含 addr”语义，和文档声明的 Linux `vm_end > addr` 不一致；
+- `mm_mprotect` 只覆盖整 VMA，部分范围/跨 VMA 未做。
 
 运行：
 
@@ -427,7 +431,7 @@ mm_access(vaddr, access)    → find_vma → 权限检查 → 缺页分配匿名
 make test-m4
 ```
 
-M4 暂不加入 `test-all`。设计、TODO 和 Linux 对照：
+M4 暂不加入 `test-all`，等页归属和 PTE 清理修好后再加入。设计、遗留和 Linux 对照：
 
 - [docs/m4-vma.md](docs/m4-vma.md)
 - [reports/M4.md](reports/M4.md)
