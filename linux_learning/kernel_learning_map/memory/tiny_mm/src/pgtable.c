@@ -85,12 +85,18 @@ void mm_destroy(struct mm_struct *mm)
 			if (!pte_page)
 				continue;
 
-			// 回收分配出去的page
-			for (pte_index = 0; pte_index < PTE_ENTRIES; pte_index ++) {
-				struct pte_page *pt = pte_page->pgtable;
-				if (pte_present(pt->entries[pte_index])) {
-					struct page *page = pfn_to_page(pte_pfn(pt->entries[pte_index]));
-					pmm_free_pages(page	,0);
+			/*
+			 * M4: 只有缺页分配的匿名页归 mm 所有；
+			 * M3 里 mm_map() 映射的数据页由调用者管理，不能在这里 free。
+			 */
+			if (mm->owns_anon_pages) {
+				// 回收分配出去的page
+				for (pte_index = 0; pte_index < PTE_ENTRIES; pte_index ++) {
+					struct pte_page *pt = pte_page->pgtable;
+					if (pte_present(pt->entries[pte_index])) {
+						struct page *page = pfn_to_page(pte_pfn(pt->entries[pte_index]));
+						pmm_free_pages(page	,0);
+					}
 				}
 			}
 

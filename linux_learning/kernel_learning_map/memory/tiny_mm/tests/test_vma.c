@@ -96,6 +96,7 @@ static int test_mmap_fault(void)
 static int test_unmapped_access(void)
 {
 	struct mm_struct *mm;
+	struct vm_area_struct *vma;
 
 	CHECK(pmm_init(TEST_START_PFN, TEST_NR_PAGES) == 0);
 	mm = mm_create();
@@ -103,9 +104,14 @@ static int test_unmapped_access(void)
 	CHECK(mm != NULL);
 
 	CHECK(mm_mmap(mm, 0x400000UL, PAGE_SIZE, VM_READ) == 0);
-	/* VMA 范围之外、以及空洞地址，都返回 NULL。 */
+	/* VMA 范围之外、以及空洞地址，mm_access 都返回 NULL。 */
 	CHECK(mm_access(mm, 0x401000UL, MM_ACCESS_READ) == NULL);
 	CHECK(mm_access(mm, 0x3FF000UL, MM_ACCESS_READ) == NULL);
+
+	/* Linux find_vma：空洞地址返回第一个 vm_end > addr 的 VMA。 */
+	vma = find_vma(mm, 0x3FF000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x400000UL);
 
 	mm_destroy(mm);
 	g_mm = NULL;
@@ -141,7 +147,10 @@ static int test_readonly_vma(void)
 static int test_munmap(void)
 {
 	struct mm_struct *mm;
-	struct page *page;
+	struct page *page0;
+	struct page *page1;
+	struct page *page2;
+	struct vm_area_struct *vma;
 	unsigned long before;
 
 	CHECK(pmm_init(TEST_START_PFN, TEST_NR_PAGES) == 0);
@@ -150,17 +159,40 @@ static int test_munmap(void)
 	g_mm = mm;
 	CHECK(mm != NULL);
 
-	CHECK(mm_mmap(mm, 0x400000UL, 2 * PAGE_SIZE, VM_READ | VM_WRITE) == 0);
-	page = mm_access(mm, 0x400000UL, MM_ACCESS_READ);
-	CHECK(page != NULL);
-	/* mm_create: 1 PGD；首次缺页: 1 PTE + 1 数据页。 */
-	CHECK(pmm_free_count() == before - 3);
+	CHECK(mm_mmap(mm, 0x400000UL, 3 * PAGE_SIZE,
+		      VM_READ | VM_WRITE) == 0);
+	page0 = mm_access(mm, 0x400000UL, MM_ACCESS_READ);
+	page1 = mm_access(mm, 0x401000UL, MM_ACCESS_READ);
+	page2 = mm_access(mm, 0x402000UL, MM_ACCESS_READ);
+	CHECK(page0 != NULL && page1 != NULL && page2 != NULL);
+	/* 1 PGD + 1 PTE + 3 个数据页。 */
+	CHECK(pmm_free_count() == before - 5);
 
-	CHECK(mm_munmap(mm, 0x400000UL, 2 * PAGE_SIZE) == 0);
-	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_READ) == NULL);
-	CHECK(find_vma(mm, 0x400000UL) == NULL);
-	/* munmap 归还数据页；PGD 和 PTE 页仍保留到 mm_destroy。 */
-	CHECK(pmm_free_count() == before - 2);
+	/* 只 unmap 中间一页：VMA 拆成两段，中间 PTE 清空。 */
+	CHECK(mm_munmap(mm, 0x401000UL, PAGE_SIZE) == 0);
+	CHECK(mm_translate(mm, 0x401000UL, 0) == NULL);
+	CHECK(mm_access(mm, 0x401000UL, MM_ACCESS_READ) == NULL);
+	CHECK(pmm_free_count() == before - 4);
+
+	vma = find_vma(mm, 0x400000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x400000UL);
+	CHECK(vma->vm_end == 0x401000UL);
+
+	vma = find_vma(mm, 0x401000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x402000UL);
+	CHECK(vma->vm_end == 0x403000UL);
+
+	CHECK(mm_translate(mm, 0x400000UL, 0) == page0);
+	CHECK(mm_translate(mm, 0x402000UL, 0) == page2);
+
+	/* 再 unmap 两侧，数据页全部归还。 */
+	CHECK(mm_munmap(mm, 0x400000UL, PAGE_SIZE) == 0);
+	CHECK(mm_munmap(mm, 0x402000UL, PAGE_SIZE) == 0);
+	CHECK(mm_translate(mm, 0x400000UL, 0) == NULL);
+	CHECK(mm_translate(mm, 0x402000UL, 0) == NULL);
+	CHECK(pmm_free_count() == before - 2);	/* PGD + PTE */
 
 	mm_destroy(mm);
 	g_mm = NULL;
@@ -182,6 +214,16 @@ static int test_find_vma_adjacent(void)
 
 	CHECK(mm_mmap(mm, 0x400000UL, PAGE_SIZE, VM_READ) == 0);
 	CHECK(mm_mmap(mm, 0x401000UL, PAGE_SIZE, VM_WRITE) == 0);
+
+	/* 空洞地址返回第一个 vm_end > addr 的 VMA。 */
+	vma = find_vma(mm, 0x3FF000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x400000UL);
+
+	/* 0x401000 正好是第一个 VMA 的末尾，应返回第二个 VMA。 */
+	vma = find_vma(mm, 0x401000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x401000UL);
 
 	vma = find_vma(mm, 0x400800UL);
 	CHECK(vma != NULL);
@@ -232,20 +274,39 @@ static int test_vma_merge(void)
 static int test_mprotect(void)
 {
 	struct mm_struct *mm;
-	struct page *page;
+	struct page *page0;
+	struct page *page1;
+	struct vm_area_struct *vma;
 
 	CHECK(pmm_init(TEST_START_PFN, TEST_NR_PAGES) == 0);
 	mm = mm_create();
 	g_mm = mm;
 	CHECK(mm != NULL);
 
-	CHECK(mm_mmap(mm, 0x400000UL, PAGE_SIZE, VM_READ) == 0);
-	page = mm_access(mm, 0x400000UL, MM_ACCESS_READ);
-	CHECK(page != NULL);
+	CHECK(mm_mmap(mm, 0x400000UL, 2 * PAGE_SIZE, VM_READ) == 0);
+	page0 = mm_access(mm, 0x400000UL, MM_ACCESS_READ);
+	page1 = mm_access(mm, 0x401000UL, MM_ACCESS_READ);
+	CHECK(page0 != NULL && page1 != NULL);
 	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_WRITE) == NULL);
+	CHECK(mm_access(mm, 0x401000UL, MM_ACCESS_WRITE) == NULL);
 
-	CHECK(mm_mprotect(mm, 0x400000UL, PAGE_SIZE, VM_READ | VM_WRITE) == 0);
-	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_WRITE) == page);
+	/* 只把第二页改成可写，第一页保持只读。 */
+	CHECK(mm_mprotect(mm, 0x401000UL, PAGE_SIZE,
+			  VM_READ | VM_WRITE) == 0);
+	CHECK(mm_access(mm, 0x400000UL, MM_ACCESS_WRITE) == NULL);
+	CHECK(mm_access(mm, 0x401000UL, MM_ACCESS_WRITE) == page1);
+
+	vma = find_vma(mm, 0x400000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x400000UL);
+	CHECK(vma->vm_end == 0x401000UL);
+	CHECK(vma->vm_flags == VM_READ);
+
+	vma = find_vma(mm, 0x401000UL);
+	CHECK(vma != NULL);
+	CHECK(vma->vm_start == 0x401000UL);
+	CHECK(vma->vm_end == 0x402000UL);
+	CHECK(vma->vm_flags == (VM_READ | VM_WRITE));
 
 	mm_destroy(mm);
 	g_mm = NULL;

@@ -212,6 +212,7 @@ struct mm_struct {
 	unsigned long tlb_flush_count;	/* TLB flush 次数模拟 */
 
 	struct vm_area_struct *vma_list; /* M4: 按 vm_start 有序的 VMA 链表头 */
+	bool owns_anon_pages;		/* M4: 缺页分配的匿名页归 mm 所有 */
 };
 
 #define PGD_INDEX(vaddr) \
