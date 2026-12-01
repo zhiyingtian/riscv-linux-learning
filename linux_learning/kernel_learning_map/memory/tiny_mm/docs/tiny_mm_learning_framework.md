@@ -313,6 +313,8 @@ tiny_mm/
 
 ### M5：rmap + COW + fork（4–5 天）
 
+> 当前进度：M5 脚手架已搭好（`make test-m5` 3/9），入口：[m5-rmap-cow.md](m5-rmap-cow.md)。
+
 **知识点**
 
 - `_refcount`（总引用） vs `_mapcount`（用户 PTE 映射数）；

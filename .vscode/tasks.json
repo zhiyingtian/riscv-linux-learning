@@ -186,6 +186,37 @@
                 "panel": "shared",
                 "clear": true
             }
+        },
+        {
+            "label": "tiny-mm: test M5",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/linux_learning/kernel_learning_map/memory/tiny_mm",
+                "test-m5"
+            ],
+            "group": "test",
+            "problemMatcher": []
+        },
+        {
+            "label": "tiny-mm: build M5 (debug)",
+            "type": "shell",
+            "command": "make",
+            "args": [
+                "-C",
+                "${workspaceFolder}/linux_learning/kernel_learning_map/memory/tiny_mm",
+                "debug-m5"
+            ],
+            "group": "build",
+            "problemMatcher": [
+                "$gcc"
+            ],
+            "presentation": {
+                "reveal": "always",
+                "panel": "shared",
+                "clear": true
+            }
         }
     ]
 }

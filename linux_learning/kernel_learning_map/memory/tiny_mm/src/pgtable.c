@@ -61,6 +61,8 @@ struct mm_struct *mm_create(void)
 	mm->pgd = (struct pgd_page *)mm->pgd_page->pgtable;
 	mm->page_table_pages = 1;
 	mm->tlb_flush_count = 0;
+	mm->mm_users = 1;
+	mm->mm_count = 1;
 
 	return mm;
 }

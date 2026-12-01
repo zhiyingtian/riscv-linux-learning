@@ -29,6 +29,8 @@
 #define VM_WRITE  MM_PROT_WRITE
 #define VM_EXEC   MM_PROT_EXEC
 
+struct anon_vma;
+
 /*
  * struct vm_area_struct：一段虚拟地址区间的描述。
  *
@@ -42,6 +44,10 @@ struct vm_area_struct {
 	unsigned long vm_flags;		/* VM_READ/WRITE/EXEC */
 	unsigned long vm_pgoff;		/* M5 文件页用；M4 固定 0 */
 	struct vm_area_struct *vm_next;
+
+	/* M5: 匿名反向映射 */
+	struct anon_vma *anon_vma;		/* 所属的 anon_vma */
+	struct vm_area_struct *vm_anon_next;	/* anon_vma 的 VMA 链表 */
 };
 
 /*

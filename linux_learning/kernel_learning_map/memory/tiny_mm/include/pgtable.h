@@ -213,6 +213,10 @@ struct mm_struct {
 
 	struct vm_area_struct *vma_list; /* M4: 按 vm_start 有序的 VMA 链表头 */
 	bool owns_anon_pages;		/* M4: 缺页分配的匿名页归 mm 所有 */
+
+	/* M5: mm 生命周期计数 */
+	unsigned int mm_users;		/* 共享同一 mm 的用户数 */
+	unsigned int mm_count;		/* mm 结构本身的引用计数 */
 };
 
 #define PGD_INDEX(vaddr) \

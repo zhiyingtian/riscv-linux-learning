@@ -11,24 +11,27 @@ M2C_TARGET := $(BUILD_DIR)/test_pmm
 M2D_TARGET := $(BUILD_DIR)/test_watermark
 M3_TARGET := $(BUILD_DIR)/test_pgtable
 M4_TARGET := $(BUILD_DIR)/test_vma
+M5_TARGET := $(BUILD_DIR)/test_rmap
 M2_TARGET := $(BUILD_DIR)/test_buddy
 M2B_TARGET := $(BUILD_DIR)/test_pcp
 DEBUG_M2C_TARGET := $(DEBUG_BUILD_DIR)/test_pmm
 DEBUG_M2D_TARGET := $(DEBUG_BUILD_DIR)/test_watermark
 DEBUG_M3_TARGET := $(DEBUG_BUILD_DIR)/test_pgtable
 DEBUG_M4_TARGET := $(DEBUG_BUILD_DIR)/test_vma
+DEBUG_M5_TARGET := $(DEBUG_BUILD_DIR)/test_rmap
 DEBUG_M2_TARGET := $(DEBUG_BUILD_DIR)/test_buddy
 DEBUG_M2B_TARGET := $(DEBUG_BUILD_DIR)/test_pcp
 M2C_OBJS := $(BUILD_DIR)/pmm.o $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/test_pmm.o
 M2D_OBJS := $(BUILD_DIR)/pmm.o $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/test_watermark.o
 M3_OBJS := $(BUILD_DIR)/pmm.o $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/pgtable.o $(BUILD_DIR)/test_pgtable.o
 M4_OBJS := $(BUILD_DIR)/pmm.o $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/pgtable.o $(BUILD_DIR)/vma.o $(BUILD_DIR)/test_vma.o
+M5_OBJS := $(BUILD_DIR)/pmm.o $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/pgtable.o $(BUILD_DIR)/vma.o $(BUILD_DIR)/rmap.o $(BUILD_DIR)/test_rmap.o
 M2_OBJS := $(BUILD_DIR)/buddy.o $(BUILD_DIR)/test_buddy.o
 M2B_OBJS := $(BUILD_DIR)/buddy.o $(BUILD_DIR)/pcp.o $(BUILD_DIR)/test_pcp.o
 
-.PHONY: all test test-m2c test-m2d test-m3 test-m4 test-m2 test-m2b test-all debug-m2c debug-m2d debug-m3 debug-m4 debug-m2 debug-m2b clean
+.PHONY: all test test-m2c test-m2d test-m3 test-m4 test-m5 test-m2 test-m2b test-all debug-m2c debug-m2d debug-m3 debug-m4 debug-m5 debug-m2 debug-m2b clean
 
-all: $(M2C_TARGET) $(M2D_TARGET) $(M3_TARGET) $(M4_TARGET) $(M2_TARGET) $(M2B_TARGET)
+all: $(M2C_TARGET) $(M2D_TARGET) $(M3_TARGET) $(M4_TARGET) $(M5_TARGET) $(M2_TARGET) $(M2B_TARGET)
 
 $(BUILD_DIR):
 	mkdir -p $(BUILD_DIR)
@@ -66,6 +69,15 @@ $(BUILD_DIR)/test_vma.o: tests/test_vma.c include/vma.h include/pgtable.h includ
 $(M4_TARGET): $(M4_OBJS)
 	$(CC) $(CFLAGS) $(SAN) $(LDFLAGS) $^ -o $@ $(LDLIBS)
 
+$(BUILD_DIR)/rmap.o: src/rmap.c include/rmap.h include/vma.h include/pgtable.h include/tmm.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -c $< -o $@
+
+$(BUILD_DIR)/test_rmap.o: tests/test_rmap.c include/rmap.h include/vma.h include/pgtable.h include/tmm.h tests/test_runner.h | $(BUILD_DIR)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -c $< -o $@
+
+$(M5_TARGET): $(M5_OBJS)
+	$(CC) $(CFLAGS) $(SAN) $(LDFLAGS) $^ -o $@ $(LDLIBS)
+
 $(BUILD_DIR)/buddy.o: src/buddy.c include/buddy.h include/tmm.h | $(BUILD_DIR)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -c $< -o $@
 
@@ -98,6 +110,9 @@ test-m3: $(M3_TARGET)
 test-m4: $(M4_TARGET)
 	./$(M4_TARGET)
 
+test-m5: $(M5_TARGET)
+	./$(M5_TARGET)
+
 test-m2: $(M2_TARGET)
 	./$(M2_TARGET)
 
@@ -121,6 +136,10 @@ debug-m3:
 debug-m4:
 	$(MAKE) BUILD_DIR=$(DEBUG_BUILD_DIR) clean
 	$(MAKE) BUILD_DIR=$(DEBUG_BUILD_DIR) SAN= $(DEBUG_M4_TARGET)
+
+debug-m5:
+	$(MAKE) BUILD_DIR=$(DEBUG_BUILD_DIR) clean
+	$(MAKE) BUILD_DIR=$(DEBUG_BUILD_DIR) SAN= $(DEBUG_M5_TARGET)
 
 debug-m2:
 	$(MAKE) BUILD_DIR=$(DEBUG_BUILD_DIR) clean

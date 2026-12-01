@@ -52,6 +52,8 @@ enum zone_watermark {
  * M1 只需要这些字段；M2 之后会加 free_area/buddy 相关字段，
  * M6 会加 PageSlab/compound 相关字段。
  */
+struct anon_vma;
+
 struct page {
 	unsigned long flags;	/* 保留：M1 不用，M2+ 可放 zone/order 状态 */
 	unsigned int order;	/* 当前页的 order；free 时用于检查 free 错 order */
@@ -61,7 +63,18 @@ struct page {
 	unsigned int zone_id;	/* 属于哪个 zone（M1 只有一个 zone） */
 	enum page_state state;	/* 页状态：已分配/在 buddy 空闲链表/在 pcp 链表 */
 	void *pgtable;		/* M3: 页表页内容；普通数据页为 NULL */
+
+	/* M5: 匿名页内容与反向映射信息 */
+	void *data;		/* 数据页的 4KB 内容；未分配时为 NULL */
+	int mapcount;		/* 被多少个 PTE 映射 */
+	struct anon_vma *mapping;	/* 匿名页所属的 anon_vma */
+	unsigned long index;	/* 页在 anon_vma 中的索引（页偏移） */
 };
+
+static inline void *page_address(const struct page *page)
+{
+	return page ? page->data : NULL;
+}
 
 struct pglist_data;
 
