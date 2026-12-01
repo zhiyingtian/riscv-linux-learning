@@ -76,6 +76,29 @@ static inline void *page_address(const struct page *page)
 	return page ? page->data : NULL;
 }
 
+static inline int page_mapcount(struct page *page)
+{
+	return page ? page->mapcount : 0;
+}
+
+static inline bool page_mapped(struct page *page)
+{
+	return page && page->mapcount > 0;
+}
+
+static inline int PageAnon(struct page *page)
+{
+	return page && page->mapping != NULL;
+}
+
+static inline void get_page(struct page *page)
+{
+	if (page)
+		page->refcount++;
+}
+
+void put_page(struct page *page);
+
 struct pglist_data;
 
 struct zone {

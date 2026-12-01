@@ -46,7 +46,7 @@ M4 的 `mm_access()` 在缺页时分配匿名页并写 PTE；M5 在这之上加�
 | 场景 | M4 | M5 |
 |---|---|---|
 | 缺页 | 分配页、写 PTE | 额外记录 `mapping/index`、`mapcount++` |
-| fork | 无 | `mm_fork()` 复制 VMA/PTE，共享页只读 |
+| fork | 无 | `dup_mm()` 复制 VMA/PTE，共享页只读 |
 | 写缺页 | 直接写 | 共享页触发 COW，复制后写 |
 | munmap | 清 PTE、还页 | 按 `mapcount` 判断是否最后一个映射 |
 | 销毁 | 回收匿名页 | 按 refcount/mapcount 归还共享页 |
@@ -86,25 +86,66 @@ struct anon_vma {
     struct vm_area_struct *vma_list;  /* 通过 vm_anon_next 串起来 */
 };
 
-struct rmap_entry {
+struct rmap_walk_control {
+    void *arg;
+    bool (*rmap_one)(struct page *page, struct vm_area_struct *vma,
+                     unsigned long addr, void *arg);
+    int (*done)(struct page *page);
+    struct anon_vma *(*anon_lock)(struct page *page);
+    bool (*invalid_vma)(struct vm_area_struct *vma, void *arg);
+};
+
+enum fault_flag {
+    FAULT_FLAG_WRITE = 1 << 0,
+};
+
+struct vm_fault {
     struct vm_area_struct *vma;
-    unsigned long vaddr;
+    unsigned int gfp_mask;
+    unsigned long pgoff;
+    unsigned long address;
+    enum fault_flag flags;
 };
 ```
 
+`rmap_one` 返回 false 表示停止遍历，true 表示继续，和 Linux 5.15 一致。
+
 M5 只做链表，不引入 `anon_vma_chain`、区间树和 `vmacache`。
+
+M5 新增 API 尽量直接使用 Linux 名字（`rmap_walk`、`dup_mm`、`do_wp_page`、
+`page_*_rmap`）；M3/M4 的 `mm_*` 是教学封装，阅读 Linux 时的对应关系见文末。
 
 ## API
 
 ```c
-unsigned long vma_address(const struct page *page,
-                          const struct vm_area_struct *vma);
+unsigned long vma_address(struct page *page,
+                          struct vm_area_struct *vma);
 
-int rmap_walk(struct page *page, struct rmap_entry *entries,
-              unsigned int max_entries);
+void rmap_walk(struct page *page, struct rmap_walk_control *rwc);
 
-struct mm_struct *mm_fork(struct mm_struct *parent);
-int mm_cow(struct mm_struct *mm, unsigned long vaddr);
+void page_add_anon_rmap(struct page *page, struct vm_area_struct *vma,
+                        unsigned long address, bool compound);
+void page_add_new_anon_rmap(struct page *page, struct vm_area_struct *vma,
+                            unsigned long address, bool compound);
+void page_remove_rmap(struct page *page, bool compound);
+void page_dup_rmap(struct page *page, bool compound);
+
+/* tmm.h 里的 Linux 风格页辅助函数 */
+void get_page(struct page *page);
+void put_page(struct page *page);
+int page_mapcount(const struct page *page);
+bool page_mapped(const struct page *page);
+bool PageAnon(const struct page *page);
+
+int anon_vma_fork(struct vm_area_struct *vma, struct vm_area_struct *pvma);
+
+void mmget(struct mm_struct *mm);
+void mmput(struct mm_struct *mm);
+void mmgrab(struct mm_struct *mm);
+void mmdrop(struct mm_struct *mm);
+
+struct mm_struct *dup_mm(struct mm_struct *oldmm);
+int do_wp_page(struct vm_fault *vmf);
 ```
 
 ## 反向映射公式
@@ -115,12 +156,13 @@ vaddr = vm_start + ((page->index - vm_pgoff) << PAGE_SHIFT)
 
 - `page->index` 是页在 anon_vma 内的页偏移；
 - `vm_pgoff` 是 VMA 的起始页偏移；
-- `page->index < vm_pgoff` 时返回 0。
+- 越界或 `page->index < vm_pgoff` 时返回 `(unsigned long)-EFAULT`，
+  和 Linux 5.15 的 `vma_address` 一致。
 
 ## fork 流程
 
 ```text
-mm_fork(parent):
+dup_mm(oldmm):
 1. mm_create() 建子 mm；
 2. 遍历 parent 的 VMA，复制一份挂到 child；
 3. 遍历 PTE：子 PTE 指向同一个 page，但清 PTE_WRITE；
@@ -132,7 +174,7 @@ mm_fork(parent):
 ## COW 流程
 
 ```text
-mm_access(child, vaddr, WRITE):
+mm_access(child, vaddr, WRITE):  /* 内部触发 do_wp_page() */
 1. find_vma / 权限检查；
 2. 若 PTE 不可写且 page->refcount > 1：
    - pmm_alloc_pages(0) 分配新页；
@@ -147,7 +189,7 @@ mm_access(child, vaddr, WRITE):
 
 ### 已完成
 
-- `include/rmap.h`：`struct anon_vma`、`struct rmap_entry`、API 声明；
+- `include/rmap.h`：`struct anon_vma`、`struct rmap_walk_control`、Linux 风格 API 声明；
 - `struct page` 的 `data/mapcount/mapping/index` 字段；
 - `struct vm_area_struct` 的 `anon_vma/vm_anon_next` 字段；
 - `struct mm_struct` 的 `mm_users/mm_count` 字段；
@@ -157,18 +199,19 @@ mm_access(child, vaddr, WRITE):
 
 ### TODO
 
-1. `rmap_walk(page, entries, max)`
+1. `rmap_walk(page, rwc)`
    - 遍历 `page->mapping->vma_list`；
    - 用 `vma_address` 过滤出落在 VMA 内的映射；
-   - 返回条数。
+   - 对每个映射调用 `rwc->rmap_one(...)`，返回 false 时停止。
 
-2. `mm_fork(parent)`
+2. `dup_mm(oldmm)`
+   - 用 `anon_vma_fork()` 把子 VMA 挂到父 VMA 的 anon_vma；
    - 复制 VMA/PTE；
    - 共享页 `refcount++`、`mapcount++`；
    - 子 PTE 清 `PTE_WRITE`；
    - 子 VMA 加入 anon_vma。
 
-3. `mm_cow(mm, vaddr)`
+3. `do_wp_page(struct vm_fault *vmf)`
    - `refcount > 1` 时复制数据页；
    - 更新新旧页的 refcount/mapcount；
    - 更新 PTE 指向新页并恢复写权限。
@@ -182,7 +225,13 @@ mm_access(child, vaddr, WRITE):
    - `mapcount == 0` 时 `refcount--`，最后一个引用归还 pmm；
    - 释放 `page->data`。
 
-6. 匿名页分配时补 4KB 内容
+6. `page_add_anon_rmap` / `page_add_new_anon_rmap` / `page_remove_rmap` / `page_dup_rmap`
+   - 维护 `mapcount` / `refcount`；
+   - `page_add_*` 在建立 PTE 映射时调用；
+   - `page_remove_rmap` 在清 PTE 时调用；
+   - `page_dup_rmap` 在 fork 复制 PTE 时调用。
+
+7. 匿名页分配时补 4KB 内容
    - `mm_access()` 硬缺页分配页后 `page->data = calloc(1, PAGE_SIZE)`；
    - 记录 `page->mapping = vma->anon_vma`、`page->index`。
 
@@ -246,8 +295,8 @@ make debug-m5
 | `page->mapcount` | `_mapcount` |
 | `vma_address` | `vma_address`（`mm/internal.h:389`） |
 | `rmap_walk` | `rmap_walk`（`mm/rmap.c:2363`） |
-| `mm_fork` | `dup_mmap` / `copy_page_range` |
-| `mm_cow` | `do_wp_page`（`mm/memory.c`） |
+| `dup_mm` | `dup_mm` / `dup_mmap` / `copy_page_range` |
+| `do_wp_page` | `do_wp_page`（`mm/memory.c`） |
 | `mapcount++` | `page_add_anon_rmap`（`mm/rmap.c`） |
 
 Linux 还有：

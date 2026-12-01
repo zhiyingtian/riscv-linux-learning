@@ -466,7 +466,7 @@ fork → 共享 VMA/PTE，page refcount/mapcount++
 
 已搭好：
 
-- `include/rmap.h`：`struct anon_vma`、`struct rmap_entry`、API 声明；
+- `include/rmap.h`：`struct anon_vma`、`struct rmap_walk_control`、API 声明；
 - `struct page`：`data/mapcount/mapping/index`；
 - `struct vm_area_struct`：`anon_vma/vm_anon_next`；
 - `struct mm_struct`：`mm_users/mm_count`；
@@ -475,7 +475,8 @@ fork → 共享 VMA/PTE，page refcount/mapcount++
 
 待实现：
 
-- `rmap_walk` / `mm_fork` / `mm_cow`；
+- `rmap_walk` / `page_add_anon_rmap` / `page_add_new_anon_rmap` / `page_remove_rmap` / `page_dup_rmap`；
+- `anon_vma_fork` / `dup_mm` / `do_wp_page`；
 - `mm_access()` 写缺页接入 COW；
 - `mm_munmap()`/`mm_destroy()` 的共享页回收。
 

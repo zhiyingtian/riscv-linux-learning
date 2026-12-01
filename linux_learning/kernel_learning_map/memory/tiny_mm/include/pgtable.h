@@ -230,6 +230,22 @@ struct mm_struct {
 struct mm_struct *mm_create(void);
 void mm_destroy(struct mm_struct *mm);
 
+/* M5: Linux 风格的 mm 引用计数辅助函数 */
+static inline void mmget(struct mm_struct *mm)
+{
+	if (mm)
+		mm->mm_users++;
+}
+
+static inline void mmgrab(struct mm_struct *mm)
+{
+	if (mm)
+		mm->mm_count++;
+}
+
+void mmput(struct mm_struct *mm);
+void mmdrop(struct mm_struct *mm);
+
 /*
  * 页表操作。
  *

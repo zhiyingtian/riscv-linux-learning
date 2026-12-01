@@ -330,10 +330,10 @@ tiny_mm/
 
 - page 上记录 `mapping/index`；
 - 每个 VMA 一个简化 `anon_vma` 映射链表；
-- `rmap_walk(page)` 遍历所有 `(vma, addr)`；
-- `mm_fork` 复制 VMA/PTE，页表只读、page refcount++；
-- 写缺页触发 COW；
-- `mm_destroy` 逐 VMA 释放页。
+- `rmap_walk(page, rwc)` 遍历所有 `(vma, addr)`；
+- `dup_mm`/`anon_vma_fork` 复制 VMA/PTE，页表只读、page refcount++；
+- 写缺页触发 `do_wp_page`/COW；
+- `mmput`/`mmdrop` 逐 VMA 释放页。
 
 **验收**
 

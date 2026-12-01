@@ -37,6 +37,24 @@ static struct mm_struct *g_child;
 		}                                                             \
 	} while (0)
 
+struct rmap_collect_ctx {
+	unsigned int count;
+	unsigned long vaddr[4];
+};
+
+static bool rmap_collect(struct page *page, struct vm_area_struct *vma,
+			 unsigned long addr, void *arg)
+{
+	struct rmap_collect_ctx *ctx = arg;
+
+	(void)page;
+	(void)vma;
+	if (ctx->count < 4)
+		ctx->vaddr[ctx->count] = addr;
+	ctx->count++;
+	return true;	/* Linux 5.15：true 表示继续遍历 */
+}
+
 static int test_init(void)
 {
 	struct mm_struct *mm;
@@ -63,8 +81,10 @@ static int test_page_fields(void)
 	page = pmm_alloc_pages(0);
 	CHECK(page != NULL);
 	CHECK(page->data == NULL);
-	CHECK(page->mapcount == 0);
+	CHECK(page_mapcount(page) == 0);
+	CHECK(!page_mapped(page));
 	CHECK(page->mapping == NULL);
+	CHECK(!PageAnon(page));
 	CHECK(page->index == 0);
 	CHECK(page_address(page) == NULL);
 
@@ -81,12 +101,16 @@ static int test_vma_address(void)
 
 	page.index = 5;
 	vma.vm_start = 0x400000UL;
+	vma.vm_end = 0x404000UL;
 	vma.vm_pgoff = 2;
 
 	CHECK(vma_address(&page, &vma) == 0x403000UL);
 
 	page.index = 1;		/* page->index < vm_pgoff */
-	CHECK(vma_address(&page, &vma) == 0);
+	CHECK(vma_address(&page, &vma) == (unsigned long)-EFAULT);
+
+	page.index = 10;	/* 越界 */
+	CHECK(vma_address(&page, &vma) == (unsigned long)-EFAULT);
 
 	return 0;
 }
@@ -106,11 +130,11 @@ static int test_fork_shared(void)
 	page = mm_access(parent, 0x400000UL, MM_ACCESS_READ);
 	CHECK(page != NULL);
 
-	child = mm_fork(parent);
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
 	CHECK(page->refcount == 2);
-	CHECK(page->mapcount == 2);
+	CHECK(page_mapcount(page) == 2);
 	CHECK(mm_translate(child, 0x400000UL, MM_ACCESS_READ) == page);
 
 	mm_destroy(child);
@@ -127,7 +151,11 @@ static int test_rmap_walk(void)
 	struct mm_struct *parent;
 	struct mm_struct *child;
 	struct page *page;
-	struct rmap_entry entries[4];
+	struct rmap_collect_ctx ctx = { 0 };
+	struct rmap_walk_control rwc = {
+		.arg = &ctx,
+		.rmap_one = rmap_collect,
+	};
 
 	CHECK(pmm_init(TEST_START_PFN, TEST_NR_PAGES) == 0);
 	parent = mm_create();
@@ -138,13 +166,14 @@ static int test_rmap_walk(void)
 	page = mm_access(parent, 0x400000UL, MM_ACCESS_READ);
 	CHECK(page != NULL);
 
-	child = mm_fork(parent);
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
 
-	CHECK(rmap_walk(page, entries, 4) == 2);
-	CHECK(entries[0].vaddr == 0x400000UL);
-	CHECK(entries[1].vaddr == 0x400000UL);
+	rmap_walk(page, &rwc);
+	CHECK(ctx.count == 2);
+	CHECK(ctx.vaddr[0] == 0x400000UL);
+	CHECK(ctx.vaddr[1] == 0x400000UL);
 
 	mm_destroy(child);
 	g_child = NULL;
@@ -173,7 +202,7 @@ static int test_cow(void)
 	CHECK(page_address(page) != NULL);
 	strcpy((char *)page_address(page), "parent");
 
-	child = mm_fork(parent);
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
 
@@ -215,7 +244,7 @@ static int test_shared_munmap(void)
 	page = mm_access(parent, 0x400000UL, MM_ACCESS_READ);
 	CHECK(page != NULL);
 
-	child = mm_fork(parent);
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
 	CHECK(page->refcount == 2);
@@ -254,18 +283,18 @@ static int test_mapcount(void)
 		      VM_READ | VM_WRITE) == 0);
 	page = mm_access(parent, 0x400000UL, MM_ACCESS_READ);
 	CHECK(page != NULL);
-	CHECK(page->mapcount == 1);
+	CHECK(page_mapcount(page) == 1);
 
-	child = mm_fork(parent);
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
-	CHECK(page->mapcount == 2);
+	CHECK(page_mapcount(page) == 2);
 
 	child_page = mm_access(child, 0x400000UL, MM_ACCESS_WRITE);
 	CHECK(child_page != NULL);
 	CHECK(child_page != page);
-	CHECK(page->mapcount == 1);
-	CHECK(child_page->mapcount == 1);
+	CHECK(page_mapcount(page) == 1);
+	CHECK(page_mapcount(child_page) == 1);
 
 	mm_destroy(child);
 	g_child = NULL;
@@ -288,7 +317,12 @@ static int test_mm_users(void)
 	CHECK(parent->mm_users == 1);
 	CHECK(parent->mm_count == 1);
 
-	child = mm_fork(parent);
+	mmget(parent);
+	CHECK(parent->mm_users == 2);
+	mmput(parent);
+	CHECK(parent->mm_users == 1);
+
+	child = dup_mm(parent);
 	g_child = child;
 	CHECK(child != NULL);
 	CHECK(child->mm_users == 1);
