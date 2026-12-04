@@ -1,6 +1,6 @@
 # Linux Memory 框架学习规划
 
-本文档面向当前阶段：已经学习完 RISC-V MMU 启动流程，准备继续研究 Linux Memory 框架，并为后续学习 Scheduler、Interrupt，以及未来转向高端存储或 HPC 方向打基础。
+本文档面向当前阶段：已经学习完 RISC-V MMU 启动流程，准备继续研究 Linux Memory 框架，并为后续学习 Scheduler、Interrupt，以及未来转向高端存储、HPC 或 AI Infra 方向打基础。
 
 建议学习顺序：
 
@@ -9,7 +9,7 @@ RISC-V MMU 启动
     -> Linux Memory 框架
         -> Scheduler
             -> Interrupt / Exception / Softirq
-                -> Block / Filesystem / Network / Driver / HPC Runtime
+                -> Block / Filesystem / Network / Driver / HPC Runtime / AI Infra
 ```
 
 选择先学 Memory 是非常合理的。因为 Linux 内核很多核心问题最终都会落到内存管理上：
@@ -53,12 +53,13 @@ RISC-V MMU 启动
 - 为什么内存回收要区分 anonymous page 和 file page
 - 为什么高性能系统会特别关注 NUMA、huge page、TLB、cache locality
 
-### 3. 能迁移：为高端存储和 HPC 打基础
+### 3. 能迁移：为高端存储、HPC 和 AI Infra 打基础
 
 Memory 学完后，应该能自然理解这些方向：
 
 - 高端存储：page cache、direct IO、bio、DMA、zero-copy、writeback、reclaim、memory pressure
 - HPC：NUMA、huge page、TLB miss、page migration、memory locality、pin memory、RDMA
+- AI Infra：pin page/GUP、页表与 IOMMU/SMMU、huge page、zero-copy、KV cache、NUMA/CPU affinity
 - 内核性能分析：page fault、kswapd、OOM、slab、vmstat、perf、tracepoint
 
 ---
@@ -766,7 +767,7 @@ Slub 在 page allocator 之上管理小对象：
 
 ### 学习目标
 
-为高端存储和 HPC 建立性能视角。
+为高端存储、HPC 和 AI Infra 建立性能视角。
 
 ### 源码入口
 
@@ -800,7 +801,7 @@ Slub 在 page allocator 之上管理小对象：
 - page pin 会阻碍 reclaim、migration、compaction
 - RDMA、NVMe、GPU、DAX 等场景都会放大这些问题
 
-这也是 HPC 和高端存储岗位非常看重 Linux Memory 基础的原因。
+这也是 HPC、高端存储和 AI Infra 岗位非常看重 Linux Memory 基础的原因。
 
 ### 检验问题
 
@@ -987,7 +988,7 @@ Slub 在 page allocator 之上管理小对象：
 
 ---
 
-## 十九、面向高端存储和 HPC 的重点能力
+## 十九、面向高端存储、HPC 和 AI Infra 的重点能力
 
 ### 高端存储方向重点
 
@@ -1052,6 +1053,102 @@ Memory 中最相关模块：
 - `kernel/sched/topology.c`
 - `drivers/infiniband/`
 - `lib/iov_iter.c`
+
+### AI Infra 探索分支（M6 后 2–3 周，不计入主线）
+
+> 定位：这是“探索 + 简历项目”分支，不是完整求职路线。若确定主攻 AI Infra，需要再追加 8–12 周的 C++/框架/分布式专项。
+
+目标子方向：**AI Infra 系统软件（内存/驱动/运行时）**，不是算子优化，也不是 AI 平台运维。
+
+AI Infra 不是传统 HPC，也不是纯存储，而是“AI 算力栈的系统软件层”：把模型、框架、驱动和加速器之间的数据流动与资源调度打通。
+
+优先关注：
+
+- 设备与驱动：PCIe、IOMMU/SMMU、DMA、MSI-X
+- 内存：pin page / GUP、SVM/UVM、页表、huge page、zero-copy
+- 通信：RDMA、共享内存、HCCL 类集合通信
+- 调度：CPU affinity、NUMA、cgroup、异步批次调度
+- 运行时：KV cache 分页管理、推理 runtime
+
+Memory 中最相关模块：
+
+- `mm/memory.c`
+- `mm/page_alloc.c`
+- `mm/gup.c`
+- `mm/huge_memory.c`
+- `mm/migrate.c`
+- `mm/mempolicy.c`
+- `mm/vmscan.c`
+
+后续可衔接：
+
+- `drivers/pci/`
+- `drivers/iommu/`
+- `drivers/infiniband/`
+- `mm/hmm.c`
+- AI 推理框架的 KV cache / block manager（如 vLLM PagedAttention、DeepInfer）
+
+和当前主线的关系：
+
+```text
+M0–M6 内核内存主线
+    -> 不提前转 AI Infra
+    -> M6 之后加 2–3 周 AI Infra 探索分支
+        -> 读 DeepInfer 的 memory manager / scheduler
+        -> 理解 vLLM PagedAttention 的 block 映射
+        -> 做 kv_block_allocator 桥梁项目
+```
+
+#### 和 tiny-mm 的映射：类比，不是等价
+
+| tiny-mm 机制 | AI Infra 中的相似问题 |
+|---|---|
+| buddy 分配 page | KV cache block pool 分配 block |
+| rmap / refcount | prefix caching 的 block 共享与引用计数 |
+| watermark / reclaim | KV cache block 回收与驱逐 |
+| page table | block table / PagedAttention 的映射表 |
+| pin page / 页对齐 | 设备内存注册、SVM/UVM、64KB 对齐 |
+
+这些只是“相似问题”，不是数据结构等价：
+
+- buddy 有 split/merge/order；推理框架的 block pool 通常是固定大小 block + free list；
+- rmap 是物理页反查 VMA；prefix caching 更接近 hash 查找 + 引用计数；
+- watermark 是 zone 水位；KV cache eviction 更多是 LRU/优先级/剩余空间策略；
+- page table 与 block table 只是多级映射思想相似。
+
+项目里必须写出“相同点 / 不同点”，否则面试追问时容易露馅。
+
+#### M6 后的验收标准
+
+1. 能画出 vLLM PagedAttention 的 block 分配、回收、共享路径；
+2. 能指出它和 Linux buddy/rmap 的 3 个关键差异；
+3. `kv_block_allocator` 能通过 alloc/free/refcount/eviction 测试；
+4. 能讲清一个真实推理请求从到达 → KV cache 分配 → GPU/NPU 计算 → 释放的路径；
+5. 能说明至少 2 个 Linux 内核机制在 AI Infra 中的实际作用（pin、huge page、NUMA、DMA、IOMMU）。
+
+#### 如果要把 AI Infra 作为主攻
+
+2–3 周只够“探索 + 做一个桥梁项目”，不够求职。主攻需要再补 8–12 周：
+
+- C++ / Python；
+- PyTorch / 推理框架基础；
+- 分布式推理、batching、prefill/decode；
+- RDMA / 集合通信；
+- Kubernetes / device plugin / 容器运行时；
+- 性能分析（nsys、perf、eBPF）。
+
+市场判断（方向性，不是精确统计）：
+
+- 深圳 AI Infra 岗位主要集中在华为昇腾/CANN、腾讯、字节、阿里云等；
+- DeepSeek 等头部团队不在深圳；
+- 岗位总量小于存储，但单岗技术密度和薪资上限可能更高；
+- 不要把它当成“岗位很多、随便转”的方向。
+
+注意：
+
+- 主线仍然是 M0–M6，**不要因为 AI Infra 热就提前跳到 CUDA/算子**；
+- DeepInfer 是推理框架，不等于 Linux MM；两者是“同一套内存/调度思维”，不是同一个代码栈；
+- AI Infra 是“第三条出口”，不是替换存储或 RISC-V 芯企。
 
 ---
 
@@ -1292,5 +1389,5 @@ alloc_pages slowpath
                             -> performance / latency / throughput
 ```
 
-这张图就是后续学习 Scheduler、Interrupt、高端存储、HPC 的地基。
+这张图就是后续学习 Scheduler、Interrupt、高端存储、HPC、AI Infra 的地基。
 
