@@ -494,6 +494,7 @@ M5 暂不加入 `test-all`。理论背景（bin 的技术小屋）：
 设计、TODO 和 Linux 对照：
 
 - [docs/m5-rmap-cow.md](docs/m5-rmap-cow.md)
+- [docs/m5-rmap-cow-implementation-guide.md](docs/m5-rmap-cow-implementation-guide.md)：逐函数实现步骤
 - [reports/M5.md](reports/M5.md)
 
 ---

@@ -8,6 +8,8 @@
 > rmap/COW/fork 测试待实现。
 >
 > 本文档只搭骨架，不直接给完整实现。先把反向映射和 COW 的计数关系想清楚。
+>
+> 逐函数实现步骤见：[m5-rmap-cow-implementation-guide.md](m5-rmap-cow-implementation-guide.md)。
 
 ## 目标
 
