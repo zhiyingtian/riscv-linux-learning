@@ -220,9 +220,14 @@ mm_access(child, vaddr, WRITE):  /* 内部触发 do_wp_page() */
 - `struct mm_struct` 的 `mm_users/mm_count` 字段；
 - `vma_address()` 公式；
 - `mm_create()` 初始化 `mm_users/mm_count`；
+- `anon_vma_prepare()` inline 快路径骨架；`__anon_vma_prepare()` / `anon_vma_link()` / `unlink_anon_vmas()` 接口；
+- `put_page()` 的 pmm 归还原语；
 - 9 个验收测试骨架。
 
 ### TODO
+
+- anon_vma 生命周期：`__anon_vma_prepare()`、`anon_vma_link()`、`unlink_anon_vmas()`；
+- `mm_mmap()` / `mm_munmap()` / `mm_mprotect()` / `mm_destroy()` 里的 anon_vma 调用点。
 
 1. `rmap_walk(page, rwc)`
    - 遍历 `page->mapping->vma_list`；

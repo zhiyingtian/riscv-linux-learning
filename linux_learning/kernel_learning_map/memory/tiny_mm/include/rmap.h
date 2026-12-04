@@ -19,8 +19,13 @@
  *   - page_add_anon_rmap / page_remove_rmap / page_dup_rmap；
  *   - page_mapcount / page_mapped / PageAnon（见 tmm.h）。
  *
- * 当前已完成：数据结构与 API 声明。
- * TODO(M5)：rmap_walk、dup_mm、do_wp_page，以及 mm_access 写缺页接入 COW。
+ * 当前已完成：
+ *   - 数据结构与 API 声明；
+ *   - anon_vma_prepare() 的 inline 快路径骨架。
+ *
+ * TODO(M5)：__anon_vma_prepare、anon_vma_link、unlink_anon_vmas、
+ * rmap_walk、page_*_rmap、anon_vma_fork、dup_mm、do_wp_page，
+ * 以及 mm_access 写缺页接入 COW。
  */
 
 /*
@@ -32,6 +37,40 @@ struct anon_vma {
 	unsigned int refcount;
 	struct vm_area_struct *vma_list;	/* 通过 vm_anon_next 串起来 */
 };
+
+/*
+ * anon_vma 生命周期，命名对齐 Linux 5.15：
+ *   anon_vma_prepare() / __anon_vma_prepare() / unlink_anon_vmas()
+ *
+ * Linux 里 anon_vma_prepare() 是头文件里的 inline 快路径，
+ * 真正分配 anon_vma 的逻辑放在 __anon_vma_prepare()。
+ *
+ * 这里保留 inline 快路径作为脚手架；__anon_vma_prepare() 等函数体
+ * 在 src/rmap.c 中留空，由你实现。
+ */
+int __anon_vma_prepare(struct vm_area_struct *vma);
+
+static inline int anon_vma_prepare(struct vm_area_struct *vma)
+{
+	if (vma->anon_vma)
+		return 0;
+
+	return __anon_vma_prepare(vma);
+}
+
+/*
+ * 把 VMA 挂到已有的 anon_vma 上（VMA split 等场景使用），并增加引用。
+ * Linux 对应 anon_vma_chain_link() 的简化版。
+ */
+void anon_vma_link(struct vm_area_struct *vma, struct anon_vma *anon_vma);
+
+/*
+ * 从 anon_vma->vma_list 摘掉 VMA，并减少 anon_vma 引用。
+ * 最后一个引用消失时释放 anon_vma。
+ *
+ * Linux 对应 unlink_anon_vmas()。
+ */
+void unlink_anon_vmas(struct vm_area_struct *vma);
 
 /*
  * 简化的 vm_fault，对应 Linux 5.15 的 struct vm_fault。

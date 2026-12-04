@@ -19,9 +19,11 @@
  *
  * 已完成：
  *   - vma_address() 公式；
- *   - put_page() 的最小引用计数实现。
+ *   - put_page() 的最小引用计数实现（修正 pcp refcount 契约）。
  *
  * TODO(M5):
+ *   - anon_vma_prepare() / __anon_vma_prepare() / anon_vma_link() /
+ *     unlink_anon_vmas()：anon_vma 生命周期；
  *   - rmap_walk()：遍历 page->mapping->vma_list，按 vma_address 找到映射地址；
  *   - page_*_rmap()：维护 mapcount/refcount；
  *   - dup_mm()：复制 VMA/PTE，共享页 refcount++/mapcount++，PTE 改为只读；
@@ -48,6 +50,36 @@ unsigned long vma_address(struct page *page, struct vm_area_struct *vma)
 		return (unsigned long)-EFAULT;
 
 	return address;
+}
+
+/*
+ * TODO(M5): anon_vma 生命周期。
+ *
+ * Linux 5.15 的 anon_vma_prepare() 在头文件里做 fast path，
+ * 真正分配 anon_vma 的逻辑放在 __anon_vma_prepare()。
+ *
+ * 你需要实现：
+ *   - __anon_vma_prepare(): 分配 anon_vma、refcount=1、把 VMA 挂上去；
+ *   - anon_vma_link(): 挂到已有 anon_vma 并增加引用；
+ *   - unlink_anon_vmas(): 从链表摘除 VMA、减少引用，
+ *     最后一个引用消失时释放 anon_vma。
+ */
+int __anon_vma_prepare(struct vm_area_struct *vma)
+{
+	(void)vma;
+
+	return -ENOSYS;
+}
+
+void anon_vma_link(struct vm_area_struct *vma, struct anon_vma *anon_vma)
+{
+	(void)vma;
+	(void)anon_vma;
+}
+
+void unlink_anon_vmas(struct vm_area_struct *vma)
+{
+	(void)vma;
 }
 
 void rmap_walk(struct page *page, struct rmap_walk_control *rwc)
@@ -149,9 +181,16 @@ void put_page(struct page *page)
 	if (!page || page->refcount <= 0)
 		return;
 
-	if (--page->refcount > 0)
+	/* 还有别的引用：只减引用计数。 */
+	if (page->refcount > 1) {
+		page->refcount--;
 		return;
+	}
 
+	/*
+	 * 最后一个引用。pmm_free_pages()/pcp_free_pages() 要求页处于
+	 * PAGE_ALLOCATED 且 refcount == 1，所以归还前不能减到 0。
+	 */
 	if (page->data) {
 		free(page->data);
 		page->data = NULL;

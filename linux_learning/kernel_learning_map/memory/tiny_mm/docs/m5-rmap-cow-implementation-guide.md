@@ -4,6 +4,11 @@
 >
 > 目标：把 M5 的每个 TODO 函数拆成“先做什么、再做什么、为什么、怎么验证”。
 > 下面的代码是**步骤示意**，不是完整答案；建议先按步骤自己写，再对照测试。
+>
+> 当前脚手架状态：`vma_address()` 和 `put_page()` 已提供；`anon_vma_prepare()`
+> 只有头文件里的 inline 快路径骨架，`__anon_vma_prepare()` / `anon_vma_link()` /
+> `unlink_anon_vmas()` 函数体是 TODO；`src/vma.c` / `src/pgtable.c` / `Makefile`
+> 保持 M4 状态，**anon_vma 的调用点也留给你自己接**。
 
 ---
 
@@ -52,22 +57,24 @@ M5 的简化模型近似于“每个 PTE 对应一个 refcount”；Linux 真正
 不要一上来写 `do_wp_page()`。按下面顺序，每一步都能用测试验证：
 
 ```text
-1. mm_mmap() 里给匿名 VMA 建立 anon_vma
-2. mm_access() 首次缺页：data + mapping/index + page_add_new_anon_rmap
-3. rmap_walk() + page_add/remove/dup
-4. anon_vma_fork() + dup_mm()
-5. do_wp_page() + mm_access() 写缺页接入 COW
-6. mm_munmap() / mm_destroy() 改成 page_remove_rmap()
+1. anon_vma 生命周期：__anon_vma_prepare() / anon_vma_link() / unlink_anon_vmas()
+2. mm_mmap() 调用 anon_vma_prepare()，并处理 VMA 合并/拆分时的 link/unlink
+3. mm_access() 首次缺页：data + mapping/index + page_add_new_anon_rmap
+4. rmap_walk() + page_add/remove/dup
+5. anon_vma_fork() + dup_mm()
+6. do_wp_page() + mm_access() 写缺页接入 COW
+7. mm_munmap() / mm_destroy() 改成 page_remove_rmap()
 ```
 
 对应的测试：
 
 | 步骤 | 测试 |
 |---|---|
-| 1–2 | `page fields`、`mapcount` 的前半段 |
-| 3–4 | `fork shared`、`rmap walk`、`mm users` |
-| 5 | `cow`、`mapcount` |
-| 6 | `shared munmap` |
+| 1–2 | 先保持 `make test-m4` 通过；为 `fork shared` / `rmap walk` 做准备 |
+| 3 | `page fields`、`mapcount` 的前半段 |
+| 4–5 | `fork shared`、`rmap walk`、`mm users` |
+| 6 | `cow`、`mapcount` |
+| 7 | `shared munmap` |
 
 ---
 
@@ -121,43 +128,113 @@ vma_address(&page, &vma) == 0x403000;
 
 ---
 
-## 3. `mm_mmap()` 的 M5 补充：建立 anon_vma
+## 3. anon_vma 生命周期与 `mm_mmap()` 调用点
 
-M5 的匿名页需要知道“自己属于哪个 anon_vma”。所以 VMA 建立时要做：
-
-### 步骤
-
-1. 按 M4 逻辑完成对齐、溢出、重叠检查。
-2. 分配并插入/合并 VMA。
-3. 如果这个 VMA 没有 `anon_vma`，分配一个：
+当前脚手架在 `include/rmap.h` 里提供了 Linux 风格的接口骨架：
 
 ```c
-struct anon_vma *av = calloc(1, sizeof(*av));
-if (!av) {
-    /* 回滚 VMA 插入 */
-    return -ENOMEM;
+int __anon_vma_prepare(struct vm_area_struct *vma);
+
+static inline int anon_vma_prepare(struct vm_area_struct *vma)
+{
+    if (vma->anon_vma)
+        return 0;
+
+    return __anon_vma_prepare(vma);
 }
-av->refcount = 1;
-av->vma_list = vma;
-vma->anon_vma = av;
-vma->vm_anon_next = NULL;
+
+void anon_vma_link(struct vm_area_struct *vma, struct anon_vma *anon_vma);
+void unlink_anon_vmas(struct vm_area_struct *vma);
 ```
 
-4. 如果发生了 VMA 合并：
-   - 保留“存活 VMA”的 `anon_vma`；
-   - 不要给被 `free(vma)` 的 VMA 保留独立 anon_vma；
-   - 如果两个 VMA 都已经有映射页，M5 先不要做复杂迁移，最稳妥是：**只合并还没有映射页的 VMA**，或者合并时把页重新挂到同一个 anon_vma 下。
-5. 失败路径要 `free(vma)` 和 `free(av)`，不要泄漏。
+`src/rmap.c` 里这三个函数体是 TODO。Linux 5.15 的对应关系：
 
-### 为什么要在 mmap 时建立
-
-`page_add_new_anon_rmap()` 需要：
-
-```c
-page->mapping = vma->anon_vma;
+```text
+anon_vma_prepare()      inline 快路径：已有 anon_vma 就直接返回
+__anon_vma_prepare()    慢路径：分配 anon_vma 并建立关系
+anon_vma_link()         anon_vma_chain_link() 的简化版
+unlink_anon_vmas()      从 anon_vma 的 VMA 集合中摘除
 ```
 
-如果 VMA 没有 `anon_vma`，到缺页时再补也可以，但会让 `mm_access()` 多一层创建逻辑。M5 建议在 `mm_mmap()` 一次建好。
+### 3.1 `__anon_vma_prepare(vma)`
+
+目标：让 `vma->anon_vma` 指向一个可用的 anon_vma，并且 VMA 在 `vma_list` 里。
+
+步骤：
+
+1. `vma == NULL`，返回 `-EINVAL`。
+2. `vma->anon_vma != NULL`，说明已经准备好，返回 0。
+3. `calloc(1, sizeof(*anon_vma))`；失败返回 `-ENOMEM`。
+4. 初始化：
+   ```c
+   anon_vma->refcount = 1;
+   anon_vma->vma_list = NULL;
+   ```
+5. 把 VMA 头插到 `anon_vma->vma_list`，并设置 `vma->anon_vma` / `vma->vm_anon_next`。
+6. 返回 0。
+
+关键点：
+
+- 第 5 步只是“建立链表”，**不要在这里再调用会 `refcount++` 的 `anon_vma_link()`**；
+  否则初始引用会变成 2。
+- 如果先设 `refcount = 0`，再调用 `anon_vma_link()`，也可以得到 1；
+  两种写法选一种，但不要重复加引用。
+- 失败路径只释放已经分配的东西。
+
+### 3.2 `anon_vma_link(vma, anon_vma)`
+
+用于把“新拆出来的 VMA”挂到已有的 anon_vma 上：
+
+1. 空指针直接返回。
+2. `anon_vma->refcount++`。
+3. `vma->anon_vma = anon_vma`。
+4. 头插到 `anon_vma->vma_list`，更新 `vma->vm_anon_next`。
+
+它不负责分配 anon_vma。调用后，这个 VMA 就持有 anon_vma 的一个引用。
+
+### 3.3 `unlink_anon_vmas(vma)`
+
+用于 VMA 合并、删除、`mm_munmap()`、`mm_destroy()`：
+
+1. `vma->anon_vma == NULL`：清空 `vm_anon_next` 后返回。
+2. 在 `anon_vma->vma_list` 中找到并摘掉 `vma`。
+3. 清空 `vma->anon_vma` 和 `vma->vm_anon_next`。
+4. `anon_vma->refcount--`。
+5. refcount 变成 0 时 `free(anon_vma)`。
+
+常见错误：
+
+- 找不到 VMA 时还继续减 refcount；
+- 摘链后忘记清空 `vma->anon_vma`；
+- anon_vma 还有引用就提前 `free()`；
+- VMA 已经 `free()` 后还去访问 `vma->vm_anon_next`。
+
+### 3.4 在 `mm_mmap()` 接上调用点
+
+当前 `src/vma.c` 保持 M4 状态，没有调用 anon_vma。你需要在实现时补：
+
+1. 新 VMA 字段填好后、插入/合并前，调用：
+   ```c
+   if (anon_vma_prepare(vma) != 0) {
+       free(vma);
+       return -ENOMEM;
+   }
+   ```
+2. 如果新 VMA 被合并、最终 `free(vma)`，先 `unlink_anon_vmas(vma)`，
+   再释放新 VMA；不要留下一个只被临时 VMA 引用的 anon_vma。
+3. VMA 拆分（`mm_munmap()` 中间挖洞、`mm_mprotect()` 左右拆分）时，
+   新 VMA 必须通过 `anon_vma_link()` 挂到原来的 anon_vma 上，
+   不能只做 `new_vma->anon_vma = vma->anon_vma`。
+4. `mm_munmap()` 删除整个 VMA、`mm_destroy()` 释放 VMA 前，调用
+   `unlink_anon_vmas(vma)`。
+5. 合并两个已经有映射页的 VMA 属于难点；M5 先保持简单：
+   要么只合并没有映射页的 VMA，要么明确把页的 `mapping` 统一到存活 VMA 的 anon_vma。
+
+### 3.5 验证
+
+- 先跑 `make test-m4`，确认 VMA 生命周期改动没有破坏 M4。
+- 再跑 `make test-m5`，观察 `fork shared`、`rmap walk` 是否开始有进展。
+- 用 ASan 跑一次，重点看 anon_vma 是否泄漏。
 
 ---
 
@@ -196,25 +273,15 @@ struct anon_vma *av = pvma->anon_vma;
 M5 更推荐在 mm_mmap() 就保证非空。
 ```
 
-4. 子 VMA 指向同一个 anon_vma：
-
-```c
-vma->anon_vma = av;
-```
-
-5. 增加 anon_vma 引用：
-
-```c
-av->refcount++;
-```
-
-6. 头插到 anon_vma 的 VMA 链表：
-
-```c
-vma->vm_anon_next = av->vma_list;
-av->vma_list = vma;
-```
-
+4. 如果 `vma` 是从父 VMA 复制出来的，先清空继承来的
+   `vma->anon_vma` / `vma->vm_anon_next`，避免挂到旧链表。
+5. 子 VMA 挂到父 anon_vma。如果已经实现 `anon_vma_link()`，
+   这一步直接调用：
+   ```c
+   anon_vma_link(vma, av);
+   ```
+   它内部会做 `av->refcount++` 和头插。
+6. 不要再额外 `av->refcount++` 或重复插入 `vma_list`。
 7. 返回 0。
 
 ### 常见错误
@@ -473,6 +540,7 @@ void rmap_walk(struct page *page, struct rmap_walk_control *rwc)
 {
     struct anon_vma *av;
     struct vm_area_struct *vma;
+    struct vm_area_struct *next;
 
     if (!page || !rwc || !rwc->rmap_one)
         return;
@@ -481,8 +549,11 @@ void rmap_walk(struct page *page, struct rmap_walk_control *rwc)
     if (!av)
         return;
 
-    for (vma = av->vma_list; vma; vma = vma->vm_anon_next) {
+    for (vma = av->vma_list; vma; vma = next) {
         unsigned long addr;
+
+        /* 回调可能删除当前 VMA，先保存 next。 */
+        next = vma->vm_anon_next;
 
         if (rwc->invalid_vma && rwc->invalid_vma(vma, rwc->arg))
             continue;
@@ -1029,9 +1100,15 @@ page->refcount++;
 ### `put_page(page)`
 
 ```c
-if (--page->refcount > 0)
+if (page->refcount > 1) {
+    page->refcount--;
     return;
+}
 
+/*
+ * 最后一个引用：page 仍然保持 refcount == 1 再归还。
+ * pcp_free_pages() 要求 PAGE_ALLOCATED 且 refcount == 1。
+ */
 free(page->data);
 page->data = NULL;
 page->mapcount = 0;
@@ -1052,6 +1129,8 @@ pmm_free_pages(page, 0);
 ### 常见错误
 
 - 新页 `page_add_new_anon_rmap()` 后再 `get_page()`：refcount 多 1。
+- `put_page()` 先把 refcount 减到 0，再调用 `pmm_free_pages()`：
+  pcp 会以“页不处于已分配态”拒绝，表现为页泄漏、`pmm_free_count()` 少 1。
 - `put_page()` 后再访问 `page->mapcount`：可能已经 free。
 - 共享页 unmap 时直接 `pmm_free_pages()`：父进程 PTE 悬空。
 
@@ -1137,6 +1216,9 @@ gdb build-debug/test_rmap
 实现完后逐项确认：
 
 ```text
+[ ] __anon_vma_prepare() / anon_vma_link() / unlink_anon_vmas() 已实现
+[ ] mm_mmap() 调用 anon_vma_prepare()，失败路径不泄漏 VMA/anon_vma
+[ ] VMA 合并、拆分、munmap、destroy 正确 link/unlink anon_vma
 [ ] mm_mmap() 的匿名 VMA 有 anon_vma
 [ ] page_add_new_anon_rmap() 不会把 refcount 从 1 变 2
 [ ] fork 后 child PTE 是只读的

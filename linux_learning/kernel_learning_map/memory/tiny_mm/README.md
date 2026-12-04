@@ -45,7 +45,11 @@ mm_struct → VMA → 页表/PTE → PFN → struct page
 >
 > M4 VMA/缺页已完成：`mm_mmap`/`mm_munmap`/`mm_mprotect`/`mm_access` 与惰性缺页都实现了；`make test-m4` 10 个测试全部通过，已加入 `make test-all`。
 >
-> M5 rmap/COW 脚手架已搭好：`struct anon_vma`、`vma_address()` 和 fork/COW API 已声明；`make test-m5` 当前 3/9。
+> M5 rmap/COW 脚手架已搭好：`struct anon_vma`、`vma_address()` 和 fork/COW API 已声明；
+> 另外提供了 Linux 风格的 `anon_vma_prepare()` inline 快路径骨架，
+> 并修正了 `put_page()` 的 pmm 归还原语；`__anon_vma_prepare`、`anon_vma_link`、
+> `unlink_anon_vmas`、`rmap_walk`、`page_*_rmap`、`dup_mm`、`do_wp_page` 仍待实现。
+> `make test-m5` 当前 3/9。
 
 ---
 
@@ -467,6 +471,8 @@ fork → 共享 VMA/PTE，page refcount/mapcount++
 已搭好：
 
 - `include/rmap.h`：`struct anon_vma`、`struct rmap_walk_control`、API 声明；
+- `anon_vma_prepare()` inline 快路径和 `__anon_vma_prepare()` / `anon_vma_link()` / `unlink_anon_vmas()` 的接口骨架；
+- 这些函数的实现和 VMA 生命周期里的调用点都留给你在 M5 里完成；
 - `struct page`：`data/mapcount/mapping/index`；
 - `struct vm_area_struct`：`anon_vma/vm_anon_next`；
 - `struct mm_struct`：`mm_users/mm_count`；
