@@ -351,6 +351,7 @@ Linux 还有：
 
 - [M4：VMA + 缺页](m4-vma.md)
 - [M3 页表与 PFN 问答](m3-pgtable-qa.md)
+- [M5 答疑总结：page、VMA、anon_vma 与 COW](m5-rmap-cow-qa.md)
 
 ## 下一步
 
