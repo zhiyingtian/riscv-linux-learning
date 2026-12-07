@@ -136,6 +136,9 @@ anon_vma 链表只包含匿名且挂到该 anon_vma 的 VMA：
 anon_vma A: VMA1 → VMA3
 ```
 
+这个例子是为了说明两个链表的区别；Linux 中相邻且兼容的匿名 VMA
+通常由更细的 anon_vma 链接关系管理，不应据此认为任意两个匿名 VMA 都会共享 anon_vma。
+
 所以：
 
 - `vm_next` 用于 `mm_mmap()`、`mm_munmap()`、`mm_mprotect()`、`find_vma()`；
@@ -270,15 +273,15 @@ VMA:
   vm_end   = 0x403000
   vm_pgoff = 2
 
-page->index = 5
+page->index = 4
 ```
 
 计算：
 
 ```text
-页在 VMA 内的页偏移 = 5 - 2 = 3
-虚拟地址 = 0x400000 + 3 * 0x1000
-         = 0x403000
+页在 VMA 内的页偏移 = 4 - 2 = 2
+虚拟地址 = 0x400000 + 2 * 0x1000
+         = 0x402000
 ```
 
 图示：
@@ -290,9 +293,9 @@ VMA 内第几页：  0         1         2
                ↑
            vm_start / vm_pgoff
 
-page->index = 5
-页在 VMA 内第 5 - 2 = 3 页
-地址 = 0x400000 + 3 * 0x1000 = 0x403000
+page->index = 4
+页在 VMA 内第 4 - 2 = 2 页
+地址 = 0x400000 + 2 * 0x1000 = 0x402000
 ```
 
 ### 2.5 VMA 拆分时 `vm_pgoff` 要调整
@@ -355,10 +358,14 @@ page->mapping
     │ 带 PAGE_MAPPING_ANON 标志
     ▼
 anon_vma
-    │ vma_list / anon_vma_chain
+    │ anon_vma_chain / interval tree
     ▼
 VMA 集合
 ```
+
+这里是 Linux 5.15 的真实结构：`anon_vma` 本身不是直接维护一个
+`vma_list`，而是通过 `anon_vma_chain` 找到关联的 VMA。
+tiny-mm 简化成了直接维护 `anon_vma->vma_list`。
 
 然后对每个 VMA：
 
@@ -392,7 +399,7 @@ tiny-mm 是两级页表：
 
 ```text
 虚拟地址：
-  [31:21] PGD index | [20:12] PTE index | [11:0] 页内偏移
+  [29:21] PGD index | [20:12] PTE index | [11:0] 页内偏移
 ```
 
 伪代码：
@@ -514,7 +521,9 @@ parent mm P                          child mm C
 
 - **复制的是 VMA 和 PTE**；
 - **page 是共享的，不是复制**；
-- 子 PTE 被清成只读，写访问才会触发 COW；
+- tiny-mm 的简化实现只把子 PTE 清成只读，父 PTE 暂时保留可写。
+  真实 Linux fork 会把父、子私有可写 PTE 都设成只读，后续任一进程写都会触发 COW；
+- 当任一进程写共享页时，再触发 COW；
 - 父子 VMA 的 `vm_flags` 通常相同，变化的是 PTE 的写权限位；
 - `anon_vma->refcount`、`page->refcount`、`page->mapcount` 都增加。
 
@@ -542,8 +551,11 @@ VMA
 vm_start
 vm_pgoff
 page->index
-page->mapping（通常）
 ```
+
+`page->mapping` 不一定不变：tiny-mm 中父子 VMA 简化为共享同一个 anon_vma，
+所以旧页和新页都可以继续指向同一个 anon_vma；Linux 中子进程通常有自己的
+anon_vma，新页通常会映射到子进程一侧的匿名映射关系。
 
 ### 4.3 不是所有写都会分配新页
 
@@ -713,9 +725,13 @@ mm_users = 线程数
 2. 复制 VMA 链表      → 子进程自己的 VMA
 3. anon_vma_fork()    → 建立匿名反向映射关系
 4. 复制已有 PTE       → 子进程自己的 PTE 页
-5. 子 PTE 清 VM_WRITE → 写时触发 COW
+5. 子 PTE 清 PTE_WRITE → 写时触发 COW
 6. page_dup_rmap()    → 共享页 refcount++、mapcount++
 ```
+
+`page_dup_rmap()` 同时增加两个计数是 tiny-mm 的简化。Linux 5.15 中
+`page_dup_rmap()`主要增加映射计数，引用计数通常由复制 PTE 的调用点通过
+`get_page()`增加。
 
 因此：
 
