@@ -66,20 +66,61 @@ unsigned long vma_address(struct page *page, struct vm_area_struct *vma)
  */
 int __anon_vma_prepare(struct vm_area_struct *vma)
 {
-	(void)vma;
+	if (!vma)
+		return -EINVAL;
 
-	return -ENOSYS;
+	if (vma->anon_vma != NULL)
+		return 0;
+
+	struct anon_vma *anon_vma = (struct anon_vma *)calloc(1, sizeof(struct anon_vma));
+	if (!anon_vma)
+		return -ENOMEM;
+
+	anon_vma->refcount = 1;
+	anon_vma->vma_list = vma;
+	vma->anon_vma = anon_vma;
+	vma->vm_anon_next = NULL;
+
+	return 0;
 }
 
+// 把VMA挂到已有的anon_vma上，并增加引用计数。
 void anon_vma_link(struct vm_area_struct *vma, struct anon_vma *anon_vma)
 {
-	(void)vma;
-	(void)anon_vma;
+	if (!vma || !anon_vma)
+		return;
+
+	vma->anon_vma = anon_vma;
+	vma->vm_anon_next = anon_vma->vma_list;
+	anon_vma->vma_list = vma;
+	anon_vma->refcount++;
 }
 
+
+// 从anon_vma链表中摘除VMA，并减少引用计数。
+// 最后一个引用消失时，释放anon_vma。
 void unlink_anon_vmas(struct vm_area_struct *vma)
 {
-	(void)vma;
+	if (!vma || !vma->anon_vma)
+		return;
+
+	struct anon_vma *anon_vma = vma->anon_vma;
+	struct vm_area_struct **prev = &anon_vma->vma_list;
+	struct vm_area_struct *cur = anon_vma->vma_list;
+
+	while (cur) {
+		if (cur == vma) {
+			*prev = cur->vm_anon_next;
+			vma->anon_vma = NULL;
+			vma->vm_anon_next = NULL;
+			anon_vma->refcount--;
+			if (anon_vma->refcount == 0)
+				free(anon_vma);
+			return;
+		}
+		prev = &cur->vm_anon_next;
+		cur = cur->vm_anon_next;
+	}
 }
 
 void rmap_walk(struct page *page, struct rmap_walk_control *rwc)
