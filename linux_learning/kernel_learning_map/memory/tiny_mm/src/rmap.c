@@ -108,8 +108,10 @@ void unlink_anon_vmas(struct vm_area_struct *vma)
 	struct vm_area_struct **prev = &anon_vma->vma_list;
 	struct vm_area_struct *cur = anon_vma->vma_list;
 
-	while (cur) {
-		if (cur == vma) {
+	while (cur)
+	{
+		if (cur == vma)
+		{
 			*prev = cur->vm_anon_next;
 			vma->anon_vma = NULL;
 			vma->vm_anon_next = NULL;

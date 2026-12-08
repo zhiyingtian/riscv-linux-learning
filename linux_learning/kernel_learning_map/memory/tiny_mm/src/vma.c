@@ -1,6 +1,7 @@
 #include "vma.h"
 #include "pgtable.h"
 #include "tmm.h"
+#include "rmap.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -66,6 +67,12 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 	if (!vma)
 		return -ENOMEM;
 
+	if (anon_vma_prepare(vma) != 0)
+	{
+		free(vma);
+		return -ENOMEM;
+	}
+
 	vma->vm_start = addr;
 	vma->vm_end = addr + len;
 	vma->vm_flags = prot;
@@ -88,6 +95,7 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 			{
 				// 与右相邻的VMA合并
 				vma_list->vm_start = vma->vm_start;
+				unlink_anon_vmas(vma);
 				free(vma);
 			}
 			else
@@ -107,6 +115,7 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 			if (vma_list->vm_flags == vma->vm_flags && vma_list->vm_end == vma->vm_start)
 			{
 				vma_list->vm_end = vma->vm_end;
+				unlink_anon_vmas(vma);
 				free(vma);
 			}
 			else
@@ -118,6 +127,7 @@ int mm_mmap(struct mm_struct *mm, unsigned long addr, unsigned long len,
 					if (next_vma->vm_flags == vma->vm_flags && next_vma->vm_start == vma->vm_end)
 					{
 						next_vma->vm_start = vma->vm_start;
+						unlink_anon_vmas(vma);
 						free(vma);
 					}
 					else
@@ -198,6 +208,7 @@ int mm_munmap(struct mm_struct *mm, unsigned long addr, unsigned long len)
 				if (prev)
 					prev->vm_next = vma->vm_next;
 			}
+			unlink_anon_vmas(vma);
 			free(vma);
 		} else if (vma->vm_start < addr && vma->vm_end > end) {
 			// 中间挖洞：保留左侧，右侧新建 VMA
@@ -206,6 +217,7 @@ int mm_munmap(struct mm_struct *mm, unsigned long addr, unsigned long len)
 
 			if (!new_vma)
 				return -ENOMEM;
+			anon_vma_link(new_vma, vma->anon_vma);
 
 			new_vma->vm_start = end;
 			new_vma->vm_end = vma->vm_end;
@@ -269,6 +281,7 @@ int mm_mprotect(struct mm_struct *mm, unsigned long addr, unsigned long len,
 
 		if (!left)
 			return -ENOMEM;
+		anon_vma_link(left, vma->anon_vma);
 
 		*left = *vma;
 		left->vm_end = addr;
@@ -290,6 +303,8 @@ int mm_mprotect(struct mm_struct *mm, unsigned long addr, unsigned long len,
 
 		if (!right)
 			return -ENOMEM;
+
+		anon_vma_link(right, vma->anon_vma);
 
 		right->vm_mm = mm;
 		right->vm_start = end;
@@ -313,6 +328,7 @@ int mm_mprotect(struct mm_struct *mm, unsigned long addr, unsigned long len,
 	    prev->vm_flags == vma->vm_flags) {
 		prev->vm_end = vma->vm_end;
 		prev->vm_next = vma->vm_next;
+		unlink_anon_vmas(vma);
 		free(vma);
 		vma = prev;
 	}
@@ -323,6 +339,7 @@ int mm_mprotect(struct mm_struct *mm, unsigned long addr, unsigned long len,
 	    vma->vm_flags == next->vm_flags) {
 		vma->vm_end = next->vm_end;
 		vma->vm_next = next->vm_next;
+		unlink_anon_vmas(next);
 		free(next);
 	}
 
